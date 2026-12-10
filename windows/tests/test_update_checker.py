@@ -60,9 +60,9 @@ class UpdateParsingTests(unittest.TestCase):
     def test_download_url_requires_exact_official_repository_release_page(self):
         valid = updates.RELEASE_ROOT + 'v1.4.0'
         self.assertEqual(updates.safe_release_url(valid, 'v1.4.0'), valid)
-        for value in ('http://github.com/316824/Pawchive-Downloader/releases/tag/v1.4.0',
-                      'https://github.com.evil.test/316824/Pawchive-Downloader/releases/tag/v1.4.0',
-                      'https://github.com@evil.test/316824/Pawchive-Downloader/releases/tag/v1.4.0',
+        for value in ('http://github.com/316824/XphOS/releases/tag/v1.4.0',
+                      'https://github.com.evil.test/316824/XphOS/releases/tag/v1.4.0',
+                      'https://github.com@evil.test/316824/XphOS/releases/tag/v1.4.0',
                       'https://github.com/evil/Pawchive-Downloader/releases/tag/v1.4.0',
                       valid+'?redirect=evil', valid+'#x', valid+'/../../evil',
                       valid+'%2F..', 'file:///C:/private.txt', '//evil.test',

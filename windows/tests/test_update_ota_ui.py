@@ -53,7 +53,7 @@ class ReleasePolicyTests(unittest.TestCase):
 
     def test_only_exact_official_release_assets_enter_payload(self):
         tag='Windows-v1.3.2';name='PawchiveDownloader-Windows-x64.exe'
-        valid=dict(name=name,browser_download_url='https://github.com/316824/Pawchive-Downloader/releases/download/'+tag+'/'+name,
+        valid=dict(name=name,browser_download_url='https://github.com/316824/XphOS/releases/download/'+tag+'/'+name,
                    size=120,digest='sha256:'+'a'*64)
         release=updates.parse_release(payload(tag,assets=[valid,{**valid,'browser_download_url':'https://evil.test/update.exe'},
             {**valid,'name':'../evil.exe'},{**valid,'size':True},{**valid,'size':-1}]))

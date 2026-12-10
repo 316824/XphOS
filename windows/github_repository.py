@@ -7,7 +7,7 @@ REPOSITORY_ID = 1439447592
 REPOSITORIES = frozenset({'pawchive-downloader', 'xphos'})
 LATEST_API = f'https://api.github.com/repositories/{REPOSITORY_ID}/releases/latest'
 RELEASES_API = f'https://api.github.com/repositories/{REPOSITORY_ID}/releases?per_page=20'
-LEGACY_RELEASE_ROOT = 'https://github.com/316824/Pawchive-Downloader/releases/tag/'
+RELEASE_ROOT = 'https://github.com/316824/XphOS/releases/tag/'
 
 
 def redirect_target(current, location):

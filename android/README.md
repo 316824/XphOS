@@ -4,7 +4,7 @@
 
 ## 下载与安装
 
-优先打开 [GitHub Releases](https://github.com/316824/Pawchive-Downloader/releases)，找到 Android 发布，展开 Assets，下载 `PawchiveDownloader-Android-arm64-v8a.apk`。Source code.zip 是源码，不是安装包。
+优先打开 [GitHub Releases](https://github.com/316824/XphOS/releases)，找到 Android 发布，展开 Assets，下载 `PawchiveDownloader-Android-arm64-v8a.apk`。Source code.zip 是源码，不是安装包。
 
 本轮构建把最低系统版本明确配置为 **Android 12（API 31）**，原生编译接口也设为 API 31。当前只打包 **ARM64 / arm64-v8a**，不包含 32 位或 x86 系统。工作流会检查最低 SDK、原生库架构和 API 31 原生符号。静态检查不能代替真机测试，请以具体 APK 的验证记录为准；构建配置不代表所有机型均已实测。
 
@@ -37,7 +37,7 @@ Actions 构建产物和 Release 附件是不同渠道。公开仓库的 Actions 
 
 正式 APK 应上传到 **GitHub Release → Assets**。Release 附件不使用 Actions 的 90 天过期规则，只要发布和附件未被删除，就不必反复构建上传；公开附件可以直接下载。
 
-临时使用 Actions：登录 GitHub → [Build Pawchive Android APK](https://github.com/316824/Pawchive-Downloader/actions/workflows/build-android.yml) → 最近绿色成功记录 → Artifacts → PawchiveDownloader-release-APK。解压后取出签名 APK。Artifacts 为“—”时请选择更新的运行或查看 Releases。
+临时使用 Actions：登录 GitHub → [Build Pawchive Android APK](https://github.com/316824/XphOS/actions/workflows/build-android.yml) → 最近绿色成功记录 → Artifacts → PawchiveDownloader-release-APK。解压后取出签名 APK。Artifacts 为“—”时请选择更新的运行或查看 Releases。
 
 ## 维护者：构建与长期发布
 

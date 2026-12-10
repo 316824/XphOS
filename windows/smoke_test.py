@@ -97,7 +97,7 @@ def check_update_ui(app,window):
     from update_checker import CURRENT_VERSION,parse_release,parse_version,requires_update,UpdateDialog
     from ota_update import validate_exe
     payload=dict(tag_name='Windows-v1.3.3',name='Offline patch',body='## Offline release',
-        html_url='https://github.com/316824/Pawchive-Downloader/releases/tag/Windows-v1.3.3',
+        html_url='https://github.com/316824/XphOS/releases/tag/Windows-v1.3.3',
         draft=False,prerelease=False,assets=[])
     release=parse_release(payload)
     if release is None or release.version!=parse_version('1.3.3') or requires_update(release,parse_version('v1.3.2')):

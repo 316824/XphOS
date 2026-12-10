@@ -3,26 +3,26 @@
 XphOS 可以扫描 Pawchive 或 Pixiv 画师主页、展示图集封面、选择需要保存的图片或附件，并将内容整理到本地。Windows 版提供可恢复的下载队列、托盘后台运行、签到主题、自定义背景、画师档案卡和更新订阅。
 
 - [项目首页与平台选择](../README.md)
-- [Windows 版本发布页](https://github.com/316824/Pawchive-Downloader/releases)
+- [Windows 版本发布页](https://github.com/316824/XphOS/releases)
 - [Android 使用说明与 APK 下载方法](../android/README.md)
 
 本页介绍 v1.5.1 的功能与使用方法。实际可下载的 EXE 版本以发布页中的附件为准；Android APK 的下载和安装请阅读上方 Android 指引。
 
 ## v1.5.1 更新内容
 
-v1.5.1 是仓库更名前的 Windows 过渡补丁，保留 v1.5 的全部功能。当前官方仓库仍为 `316824/Pawchive-Downloader`，后续计划更名为 `316824/XphOS`。
+v1.5.1 是仓库更名前发布的 Windows 过渡补丁，保留 v1.5 的全部功能。官方仓库现已完成更名，当前地址为 `316824/XphOS`；旧入口仅保留迁移说明 README，并引导前往新仓库。
 
 - 更新器兼容两个官方仓库的发布页、EXE 和 SHA256 附件地址，继续核对发布标签、附件名称与文件校验结果。
 - 更新检查固定绑定同一个 GitHub 仓库 ID，更名后仍能找到原项目；当 Latest 指向 Android 时，会从近期正式发布中筛选 Windows 更新。
 - 原有下载引擎、并发队列、保存路径、静态编号和断点恢复方案继续沿用；登录凭据及其它本地设置保留。
 
-维护者应先在原仓库发布 v1.5.1 并保持 Windows 为 Latest，让用户升级到过渡版后，再将仓库更名为 `XphOS`。v1.5 用户可点击底栏“检查更新”，按补丁更新流程升级。旧更新器若无法下载或校验，请退出旧程序，手动下载完整 `XphOS.exe` 覆盖，并使用 `XphOS.exe.sha256` 核对完整性。
+**仓库更名已完成。** v1.5.1 用户可点击底栏“检查更新”。v1.5 及更早客户端若无法检查更新、下载或校验，请退出旧程序，从新的 [Windows 版本发布页](https://github.com/316824/XphOS/releases) 手动下载完整 `XphOS.exe` 覆盖，并使用 `XphOS.exe.sha256` 核对完整性。
 
 未安装 v1.5.1 的旧客户端仍使用原更新器；仓库更名不会修改用户电脑上的程序，更新失败时需要手动更换完整 EXE。请保留原下载目录与本地数据。
 
 ## v1.5 更新内容
 
-**Pawchive Downloader 正式更名为 XphOS。** GitHub 仓库仍为 `316824/Pawchive-Downloader`，原有设置、账号凭据与下载断点继续沿用。Pawchive 与 Pixiv 现在表示两个下载源。
+**Pawchive Downloader 正式更名为 XphOS。** 项目现位于 `316824/XphOS`，原有设置、账号凭据与下载断点继续沿用。Pawchive 与 Pixiv 现在表示两个下载源。
 
 
 - **Pixiv 下载源**：工作台新增“Pawchive下载 / Pixiv下载”切换，默认使用 Pawchive。Pixiv 使用独立的登录、请求、文件清单、下载与断点模块，复用原有的扫描小游戏、图集预选、下载队列和进度面板。
@@ -110,7 +110,7 @@ v1.5.1 是仓库更名前的 Windows 过渡补丁，保留 v1.5 的全部功能�
 - 可以访问 Pawchive 的网络环境。
 - 对所选下载目录有写入权限。
 
-发布版为独立 EXE，无需安装 Python。从 [Releases](https://github.com/316824/Pawchive-Downloader/releases) 下载 `XphOS.exe`，放入有写入权限的普通文件夹后双击运行。
+发布版为独立 EXE，无需安装 Python。从 [Releases](https://github.com/316824/XphOS/releases) 下载 `XphOS.exe`，放入有写入权限的普通文件夹后双击运行。
 
 首次启动需要完成设备验证：
 

@@ -31,7 +31,7 @@ from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QTextBr
 
 CURRENT_VERSION = 'v1.5.1'
 LATEST_RELEASE_API = repository.LATEST_API
-RELEASE_ROOT = repository.LEGACY_RELEASE_ROOT
+RELEASE_ROOT = repository.RELEASE_ROOT
 IGNORED_VERSION_KEY = 'update_checker.ignored_version'
 REQUEST_TIMEOUT = 3
 MAX_RESPONSE_BYTES = 512 * 1024

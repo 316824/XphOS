@@ -6,24 +6,24 @@ Windows 版适合长时间下载和后台运行，也提供签到奖励、主题
 
 | 你的设备 | 下载与使用指引 |
 | --- | --- |
-| Windows 10 / 11，64 位 | [下载 Windows EXE](https://github.com/316824/Pawchive-Downloader/releases) · [完整 Windows 使用说明](windows/README.md) |
-| Android | [APK 下载与安装说明](android/README.md) · [Android 构建入口](https://github.com/316824/Pawchive-Downloader/actions/workflows/build-android.yml) |
+| Windows 10 / 11，64 位 | [下载 Windows EXE](https://github.com/316824/XphOS/releases) · [完整 Windows 使用说明](windows/README.md) |
+| Android | [APK 下载与安装说明](android/README.md) · [Android 构建入口](https://github.com/316824/XphOS/actions/workflows/build-android.yml) |
 
 Android APK 与 Windows EXE 分别发布，请按设备选择附件。Android 的功能和权限以 Android 说明为准；Actions 产物有保留期限，长期下载请优先使用 Releases 中实际提供的 APK。
 
 ## v1.5.1 更新内容
 
-v1.5.1 是仓库更名前的 Windows 过渡补丁，延续 v1.5 的全部功能。当前官方仓库仍为 `316824/Pawchive-Downloader`；后续计划更名为 `316824/XphOS`。
+v1.5.1 是仓库更名前发布的 Windows 过渡补丁，延续 v1.5 的全部功能。官方仓库现已完成更名，当前地址为 `316824/XphOS`；旧入口仅保留迁移说明 README，并引导前往新仓库。
 
 - 更新器兼容两个官方仓库的发布页与附件地址，为更名后的检查更新、EXE 下载和 SHA256 校验做好准备，继续核对发布标签和附件名称。
 - 更新检查固定绑定同一个 GitHub 仓库 ID，仓库更名后仍能找到原项目；当 Latest 指向 Android 时，会从近期正式发布中筛选 Windows 更新。
 - 下载引擎、保存路径、图片编号、并发队列、断点、登录凭据与本地设置沿用 v1.5。
 
-**升级顺序：先在原仓库发布 v1.5.1，让用户完成升级，再更改仓库名称。** v1.5 用户可在软件内点击“检查更新”获取更高的补丁版本；若旧更新器无法下载或校验，请退出旧程序后，从原仓库的 [Windows 发布页](https://github.com/316824/Pawchive-Downloader/releases) 手动下载 `XphOS.exe` 并替换，同时可用 `XphOS.exe.sha256` 检查完整性。尚未升级的旧客户端不会自动获得新更新器；仓库更名后若更新失败，仍需手动更换完整 EXE。
+**仓库更名已完成。** v1.5.1 客户端继续通过软件内“检查更新”查找原项目的发布。v1.5 及更早客户端若无法检查更新、下载或校验，请退出旧程序后，从新的 [Windows 发布页](https://github.com/316824/XphOS/releases) 手动下载 `XphOS.exe` 并替换，同时可用 `XphOS.exe.sha256` 检查完整性。尚未升级的旧客户端不会自动获得新更新器；请保留原下载目录与本地数据。
 
 ## v1.5 更新内容
 
-**Pawchive Downloader 正式更名为 XphOS。** GitHub 仓库仍为 `316824/Pawchive-Downloader`，原有设置、账号凭据与下载断点继续沿用。Pawchive 与 Pixiv 现在表示两个下载源。
+**Pawchive Downloader 正式更名为 XphOS。** 项目现位于 `316824/XphOS`，原有设置、账号凭据与下载断点继续沿用。Pawchive 与 Pixiv 现在表示两个下载源。
 
 
 - **Pixiv 下载源**：工作台新增“Pawchive下载 / Pixiv下载”切换，默认使用 Pawchive。Pixiv 使用独立的登录、请求、文件清单、下载与断点模块，复用原有的扫描小游戏、图集预选、下载队列和进度面板。
@@ -114,11 +114,11 @@ v1.3 在保留原有下载队列、断点续传和主题系统的基础上，加
 
 - [Windows 使用说明](windows/README.md)
 - [Android 使用说明与 APK 下载方法](android/README.md)
-- [Android 构建工作流](https://github.com/316824/Pawchive-Downloader/actions/workflows/build-android.yml)
+- [Android 构建工作流](https://github.com/316824/XphOS/actions/workflows/build-android.yml)
 
 ## 下载与安装
 
-在 [GitHub Releases](https://github.com/316824/Pawchive-Downloader/releases) 页面下载 Windows 附件。可下载的版本以发布页实际附件为准：
+在 [GitHub Releases](https://github.com/316824/XphOS/releases) 页面下载 Windows 附件。可下载的版本以发布页实际附件为准：
 
 ```text
 XphOS.exe
@@ -461,9 +461,9 @@ JPG、JPEG、PNG、WEBP
 
 源码、Windows 说明和版本发布文件位于 GitHub 仓库：
 
-- [项目主页](https://github.com/316824/Pawchive-Downloader)
+- [项目主页](https://github.com/316824/XphOS)
 - [Windows 使用说明](windows/README.md)
 - [Android 使用说明与 APK 下载方法](android/README.md)
-- [版本发布页](https://github.com/316824/Pawchive-Downloader/releases)
+- [版本发布页](https://github.com/316824/XphOS/releases)
 
 项目采用 MIT License。第三方组件许可信息见 [windows/THIRD_PARTY_NOTICES.md](windows/THIRD_PARTY_NOTICES.md)。

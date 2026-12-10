@@ -10,7 +10,7 @@
 
 推荐使用已有的 GitHub Desktop 仓库：
 
-1. 打开对应 `316824/Pawchive-Downloader` 仓库，点击 **Fetch origin**。如果有 **Pull origin**，先处理本地未提交修改，再拉取最新代码；不要强制推送旧历史。
+1. 打开对应 `316824/XphOS` 仓库，点击 **Fetch origin**。如果有 **Pull origin**，先处理本地未提交修改，再拉取最新代码；不要强制推送旧历史。
 2. 将清单中的本地文件复制到这个已更新的仓库，覆盖对应路径。不要复制交付目录的 `.git`。
 3. 在 Changes 中确认只包含 Android 入口、存储辅助模块、Android 文档、测试、配方和构建工作流。不要混入未准备发布的 Windows EXE 或签名文件。
 4. 填写提交说明，例如 `Fix Android 12 storage permission and async folder validation`，点击 **Commit to main**，再点击 **Push origin**。

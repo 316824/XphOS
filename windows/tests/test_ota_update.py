@@ -46,7 +46,7 @@ class Response:
 
 def release(content, extension='exe', digest=True, tag='Windows-v1.4.1'):
     name='PawchiveDownloader-Windows-x64.'+extension
-    package=NS(name=name,url=f'https://github.com/316824/Pawchive-Downloader/releases/download/{tag}/{name}',
+    package=NS(name=name,url=f'https://github.com/316824/XphOS/releases/download/{tag}/{name}',
         size=len(content),digest='sha256:'+hashlib.sha256(content).hexdigest() if digest else '')
     return NS(tag=tag,assets=(package,))
 
@@ -89,10 +89,10 @@ class OtaTests(unittest.TestCase):
         self.assertEqual(restarted['_PYI_APPLICATION_HOME_DIR'],original['_PYI_APPLICATION_HOME_DIR'])
         self.assertIsNot(restarted,original)
     def test_initial_repository_and_redirect_host_are_allowlisted(self):
-        for url in ('http://github.com/316824/Pawchive-Downloader/releases/download/v1.4/a.exe',
+        for url in ('http://github.com/316824/XphOS/releases/download/v1.4/a.exe',
                     'https://github.com/evil/Pawchive-Downloader/releases/download/v1.4/a.exe',
-                    'https://github.com@127.0.0.1/316824/Pawchive-Downloader/releases/download/v1.4/a.exe',
-                    'https://github.com/316824/Pawchive-Downloader/releases/download/v1.4/a.exe?x=1'):
+                    'https://github.com@127.0.0.1/316824/XphOS/releases/download/v1.4/a.exe',
+                    'https://github.com/316824/XphOS/releases/download/v1.4/a.exe?x=1'):
             self.assertFalse(ota.safe_asset_url(url))
         bad=Response(status=302,headers={'Location':'https://127.0.0.1/new.exe'})
         with patch.object(ota.requests,'get',return_value=bad) as get:
