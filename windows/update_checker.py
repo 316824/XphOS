@@ -29,7 +29,7 @@ from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QTextBlockForm
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QTextBrowser, QVBoxLayout, QProgressBar
 
 
-CURRENT_VERSION = 'v1.5.1'
+CURRENT_VERSION = 'v1.6.0-preview.1'
 LATEST_RELEASE_API = repository.LATEST_API
 RELEASE_ROOT = repository.RELEASE_ROOT
 IGNORED_VERSION_KEY = 'update_checker.ignored_version'
@@ -153,13 +153,13 @@ def requires_update(release, current):
                 or release.version.core[:2] != current.core[:2])
 
 
-def parse_release(payload):
+def parse_release(payload, *, include_prerelease=False):
     if not isinstance(payload, dict):
         return None
     tag = payload.get('tag_name')
     version = parse_version(tag)
-    if (version is None or version.prerelease or payload.get('draft') is not False
-            or payload.get('prerelease') is not False):
+    if (version is None or (version.prerelease and not include_prerelease) or payload.get('draft') is not False
+            or (payload.get('prerelease') is not False and not (include_prerelease and payload.get('prerelease') is True))):
         return None
     url = safe_release_url(payload.get('html_url'), tag)
     if url is None:
@@ -248,6 +248,10 @@ class ReleaseCheckWorker(QObject):
         super().__init__()
         self._stop = threading.Event()
         self._thread = None
+        self.story_service = None
+        self.current_tag = CURRENT_VERSION
+        self.include_prerelease = False
+        self.catalog = None
         self.finished.connect(self.deleteLater, Qt.ConnectionType.QueuedConnection)
 
     def start(self):
@@ -258,7 +262,15 @@ class ReleaseCheckWorker(QObject):
 
     def run(self):
         try:
-            release = fetch_latest_release(interrupted=self._stop.is_set)
+            if self.story_service is None:
+                release = fetch_latest_release(interrupted=self._stop.is_set)
+            else:
+                # One cached release-list request supplies both installer metadata
+                # and every diary body. No additional Latest call in production.
+                self.catalog = self.story_service.refresh_catalog(self.current_tag,
+                    self.include_prerelease, interrupted=self._stop.is_set)
+                candidate = self.catalog.latest if self.catalog is not None else None
+                release = parse_release(candidate.payload, include_prerelease=self.include_prerelease) if candidate else None
             if not self._stop.is_set():
                 self.result.emit(release)
         finally:
@@ -358,11 +370,11 @@ def _display_release_notes(release,language):
 def _format_release_notes(browser):
     """Roomy body typography, scoped only to the update notes document."""
     available=set(QFontDatabase.families())
-    preferred=('MiSans','HarmonyOS Sans SC','Microsoft YaHei UI','Yu Gothic UI','Segoe UI')
+    preferred=('YouYuan','幼圆','Microsoft YaHei','微软雅黑')
     families=[name for name in preferred if name in available]
     font=QFont(browser.font())
     if families:font.setFamilies(families)
-    font.setPointSizeF(11.0)
+    font.setPointSizeF(10.5)
     font.setWeight(QFont.Weight.Normal)
     font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
     browser.setFont(font)
@@ -375,6 +387,11 @@ def _format_release_notes(browser):
         block_format.setTopMargin(max(block_format.topMargin(),3))
         block_format.setBottomMargin(max(block_format.bottomMargin(),8))
         cursor.setBlockFormat(block_format)
+        if block_format.nonBreakableLines():
+            code_font=QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
+            code_font.setPointSizeF(10.0)
+            cursor.select(QTextCursor.SelectionType.BlockUnderCursor)
+            cursor.setCharFormat(_code_char_format(code_font))
         block=block.next()
     cursor=browser.textCursor()
     cursor.movePosition(QTextCursor.MoveOperation.Start)
@@ -382,12 +399,20 @@ def _format_release_notes(browser):
     browser.verticalScrollBar().setValue(browser.verticalScrollBar().minimum())
 
 
-class UpdateDialog(QDialog):
+def _code_char_format(font):
+    from PySide6.QtGui import QTextCharFormat
+    result=QTextCharFormat();result.setFont(font);return result
+
+
+from glass_ui import GlassDialog
+
+
+class UpdateDialog(GlassDialog):
     ignored = Signal(str)
     update_requested = Signal()
     exit_requested = Signal()
 
-    def __init__(self, parent, release, *, mandatory=False):
+    def __init__(self, parent, release, *, mandatory=False, current_tag=None, catalog=None, story_service=None):
         super().__init__(parent)
         self.release=release;self.mandatory=bool(mandatory);self._allow_close=False
         self.lang=language_for(parent)
@@ -438,6 +463,9 @@ class UpdateDialog(QDialog):
         from window_chrome import install_window_chrome
         chrome=install_window_chrome(self,controls='close')
         if self.mandatory:chrome.close.hide()
+        from release_diary_ui import ReleaseDiary, diary_font
+        self.heading.setFont(diary_font(16))
+        self.diary=ReleaseDiary(self,current_tag,catalog,story_service)
 
     def reject(self):
         if not self.mandatory or self._allow_close:super().reject()
@@ -491,7 +519,7 @@ class UpdateController(QObject):
     update_available=Signal(object)
     availability_changed=Signal(bool)
 
-    def __init__(self,window,store=None,*,current_version=CURRENT_VERSION):
+    def __init__(self,window,store=None,*,current_version=CURRENT_VERSION,story_enabled=False,story_service=None):
         super().__init__(window)
         self._window_ref=weakref.ref(window);self.store=store
         self.current_version=parse_version(current_version);self.release=None;self.worker=None
@@ -502,6 +530,15 @@ class UpdateController(QObject):
         self._retry_timer=QTimer(self);self._retry_timer.setSingleShot(True)
         self._retry_timer.timeout.connect(self._retry_auto)
         self._toast=None
+        self._story_enabled=bool(story_enabled)
+        self._story_catalog=None
+        self._story_service=story_service
+        if self._story_enabled and self._story_service is None:
+            from release_story import get_story_service
+            from pathlib import Path
+            import os
+            directory=getattr(store,'data_dir',None) or Path(os.environ.get('LOCALAPPDATA') or Path.home()/'AppData'/'Local')/'PawchiveDownloader'
+            self._story_service=get_story_service(Path(directory)/'update-cache')
 
     @property
     def window(self):return self._window_ref()
@@ -547,8 +584,19 @@ class UpdateController(QObject):
         if not manual:self._auto_attempts+=1
         self.refresh_language()
         self.worker=ReleaseCheckWorker()
+        if self._story_enabled:
+            self.worker.story_service=self._story_service
+            self.worker.current_tag='v'+self.current_version.canonical
+            settings=getattr(self.window,'settings',None)
+            self.worker.include_prerelease=bool(settings and settings.value('updates/include_prerelease',False,type=bool))
         self.worker.result.connect(self._received,Qt.ConnectionType.QueuedConnection)
         self.worker.finished.connect(self._worker_finished,Qt.ConnectionType.QueuedConnection)
+        if self._story_enabled:
+            cached=self._story_service.cached_catalog(self.worker.current_tag,self.worker.include_prerelease)
+            if cached is not None and cached.latest is not None:
+                self.worker.catalog=cached
+                cached_release=parse_release(cached.latest.payload,include_prerelease=self.worker.include_prerelease)
+                if cached_release is not None:self._received(cached_release)
         try:self.worker.start()
         except RuntimeError:
             worker=self.worker
@@ -563,8 +611,20 @@ class UpdateController(QObject):
             elif self._auto_attempts<3:self._retry_timer.start(30000*self._auto_attempts)
             return
         self._retry_timer.stop()
+        if self._story_enabled and self.worker is not None:
+            self._story_catalog=getattr(self.worker,'catalog',None)
+            if self._dialog is not None and self._story_catalog is not None:
+                self._dialog.diary.set_catalog(self._story_catalog)
         if release.version<=self.current_version:
             if self._manual:self.toast(t(language_for(self.window),'当前已是最新版本 {version}',version=CURRENT_VERSION if self.current_version==parse_version(CURRENT_VERSION) else 'v'+self.current_version.canonical))
+            if self._manual and self._story_enabled:
+                # Read past diaries without offering to downgrade a local preview.
+                self.release=release
+                self.show_dialog()
+                if self._dialog is not None:
+                    self._dialog.download_button.setEnabled(False)
+                    self._dialog.download_button.setText('当前版本无需更新')
+                    self._dialog.diary.latest.setEnabled(False)
             return
         mandatory=requires_update(release,self.current_version)
         ignored=parse_version(self._ignored)
@@ -592,8 +652,10 @@ class UpdateController(QObject):
         if self._closed or self.release is None or self.window is None:return
         if self._dialog is not None:
             self._dialog.raise_();self._dialog.activateWindow();return
-        mandatory=requires_update(self.release,self.current_version)
-        self._dialog=UpdateDialog(self.window,self.release,mandatory=mandatory)
+        mandatory=self.release.version>self.current_version and requires_update(self.release,self.current_version)
+        self._dialog=UpdateDialog(self.window,self.release,mandatory=mandatory,
+            current_tag=('v'+self.current_version.canonical) if self._story_enabled else None,
+            catalog=self._story_catalog,story_service=self._story_service)
         self._dialog.ignored.connect(self.ignore_version)
         self._dialog.update_requested.connect(self._start_update)
         self._dialog.exit_requested.connect(self._exit_required)
@@ -666,6 +728,7 @@ class UpdateController(QObject):
         if self._closed or self._ota_worker is not None or self._install_pending or self._dialog is None:return
         dialog=self._dialog
         if self.release is None or dialog.mandatory or dialog.release!=self.release:return
+        if self.release.version<=self.current_version:return
         if not getattr(sys,'frozen',False):
             dialog.show_failure(t(dialog.lang,'当前为脚本运行模式，请前往 GitHub 下载完整 EXE。'));return
         self._retry_timer.stop()
@@ -751,11 +814,14 @@ class UpdateController(QObject):
 
 
 def install_update_checker(window,footer_button=None,store=None,*,current_version=CURRENT_VERSION,
-                           delay_ms=1800,manual_button=None):
+                           delay_ms=1800,manual_button=None,story_enabled=None):
     existing=getattr(window,'update_controller',None)
     if isinstance(existing,UpdateController):return existing
     if store is None:store=getattr(getattr(window,'services',None),'store',None)
-    controller=UpdateController(window,store,current_version=current_version);window.update_controller=controller
+    if story_enabled is None:
+        from PySide6.QtWidgets import QApplication
+        story_enabled=QApplication.platformName() not in ('offscreen','minimal')
+    controller=UpdateController(window,store,current_version=current_version,story_enabled=story_enabled);window.update_controller=controller
     if footer_button is not None:
         controller.footer_button=footer_button;footer_button.hide()
         footer_button.setCursor(Qt.CursorShape.PointingHandCursor)

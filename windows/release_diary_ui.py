@@ -1,0 +1,239 @@
+"""Local letter-paper presentation of read-only release episodes."""
+from pathlib import Path
+import re
+import sys
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QFont, QFontDatabase, QPixmap, QTextDocument
+from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+
+from release_story import ReleaseStoryController, StoryRelease, EMPTY_DIARY
+
+
+def diary_font(point_size=10.5):
+    available = set(QFontDatabase.families())
+    families = [name for name in ('YouYuan', '幼圆', 'Microsoft YaHei', '微软雅黑') if name in available]
+    font = QFont()
+    font.setStyleHint(QFont.StyleHint.SansSerif)
+    if families:
+        font.setFamilies(families)
+    font.setPointSizeF(point_size)
+    return font
+
+
+def safe_markdown(body):
+    # Resource loading is independently denied by ReleaseNotesBrowser. These
+    # placeholders make removed images visible without retaining their targets.
+    body = str(body or EMPTY_DIARY)
+    body = re.sub(r'!\[[^\]]*\]\([^\n]*?\)', '〔图片已省略〕', body)
+    body = re.sub(r'!\[[^\]]*\]\[[^\]]*\]', '〔图片已省略〕', body)
+    body = re.sub(r'!\[[^\]]*\](?![\[(])', '〔图片已省略〕', body)
+    body = re.sub(r'<\s*img\b[^>]*>', '〔图片已省略〕', body, flags=re.I)
+    return body
+
+
+class ReleaseDiary:
+    """Owns pagination, never owns or changes the update package selection."""
+    def __init__(self, dialog, current_tag=None, catalog=None, service=None):
+        self.dialog = dialog
+        font=diary_font()
+        dialog.setObjectName('updateDiary')
+        dialog.setStyleSheet(dialog.styleSheet()+' QDialog#updateDiary QLabel, QDialog#updateDiary QPushButton,'
+            'QDialog#updateDiary QComboBox {font-family:"'+font.family()+'";}')
+        handler=getattr(dialog,'_open_notes_link',None)
+        if handler is not None:
+            try:
+                dialog.notes.anchorClicked.disconnect(handler)
+            except (RuntimeError, TypeError):
+                pass
+        self.current_tag = current_tag
+        self.entries = ()
+        self.index = 0
+        self.catalog = None
+        self._closed = False
+        self._page_offline = False
+        self._controller = None
+        self._first = True
+        layout = dialog.layout()
+        self.intro = QLabel('主人，新的故事已经放进日记里啦。', dialog)
+        self.intro.setWordWrap(True)
+        self.intro.setFont(diary_font(11.5))
+        self.intro.setObjectName('diaryGreeting')
+        layout.insertWidget(1, self.intro)
+        self.paper = QFrame(dialog)
+        self.paper.setObjectName('releaseLetterPaper')
+        paper_layout = QHBoxLayout(self.paper)
+        paper_layout.setContentsMargins(14, 14, 10, 14)
+        layout.removeWidget(dialog.notes)
+        paper_layout.addWidget(dialog.notes, 1)
+        self.companion = QLabel(self.paper)
+        self.companion.setObjectName('diaryCompanion')
+        self.companion.setAlignment(Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter)
+        self.companion.setFixedWidth(148)
+        asset = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent)) / 'assets' / 'diary_companion.svg'
+        pixmap = QPixmap(str(asset))
+        if not pixmap.isNull():
+            self.companion.setPixmap(pixmap.scaled(148, 310, Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation))
+        self.companion.setAccessibleName('陪你阅读版本日记的小猫娘')
+        paper_layout.addWidget(self.companion)
+        layout.insertWidget(2, self.paper, 1)
+        self.paper.setStyleSheet('QFrame#releaseLetterPaper {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
+            'stop:0 #fffaf1,stop:0.65 #fff3ed,stop:1 #efeafa);border:1px solid #e3cbd4;border-radius:18px;}'
+            'QTextBrowser {background:transparent;color:#493e53;border:0;padding:8px;selection-background-color:#e8c9df;}')
+        dialog.notes.setStyleSheet('QTextBrowser {background:transparent;color:#493e53;border:0;padding:8px;}')
+        self.position = QLabel(dialog)
+        self.position.setFont(diary_font())
+        self.position.setTextFormat(Qt.TextFormat.PlainText)
+        self.offline = QLabel(dialog)
+        self.offline.setFont(diary_font(9.5))
+        self.offline.setWordWrap(True)
+        self.offline.setStyleSheet('color:#a77f5e;')
+        controls = QHBoxLayout()
+        self.previous = QPushButton('上一页', dialog)
+        self.next = QPushButton('下一页', dialog)
+        self.latest = QPushButton('跳到最新', dialog)
+        self.jump = QComboBox(dialog)
+        self.jump.setAccessibleName('直接选择版本日记')
+        self.jump.setMinimumContentsLength(12)
+        for widget in (self.previous, self.next, self.latest, self.jump):
+            widget.setFont(diary_font())
+        self.previous.clicked.connect(lambda: self.go(self.index - 1))
+        self.next.clicked.connect(lambda: self.go(self.index + 1))
+        self.latest.clicked.connect(self._latest)
+        self.jump.currentIndexChanged.connect(self.go)
+        controls.addWidget(self.previous)
+        controls.addWidget(self.position, 1)
+        controls.addWidget(self.next)
+        controls.addWidget(self.latest)
+        controls.addWidget(self.jump)
+        layout.insertLayout(3, controls)
+        layout.insertWidget(4, self.offline)
+        self._render(dialog.release.body)
+        from release_story import StoryRelease
+        single = StoryRelease(dialog.release.tag, dialog.release.name, dialog.release.body,
+            '', dialog.release.url)
+        self.entries = (single,)
+        self._update_controls()
+        dialog.finished.connect(self.close)
+        dialog.destroyed.connect(self.close)
+        if current_tag is not None:
+            self._controller = ReleaseStoryController(parent=dialog, service=service)
+            self._controller.catalogReady.connect(self.set_catalog)
+            self._controller.pageReady.connect(self._received_page)
+            self._controller.failed.connect(self._failed)
+            if catalog is not None:
+                self.set_catalog(catalog)
+            else:
+                # Let construction finish before even cached signals are delivered.
+                QTimer.singleShot(0, lambda: self._request_catalog() if not self._closed else None)
+
+    def _request_catalog(self):
+        settings = getattr(self.dialog.parentWidget(), 'settings', None)
+        preview = settings.value('updates/include_prerelease', False, type=bool) if settings else False
+        self._controller.request_catalog(self.current_tag, preview, self.dialog.release)
+
+    def set_catalog(self, catalog):
+        if self._closed:
+            return
+        selected = self.entries[self.index].tag if self.entries else None
+        self.catalog = catalog
+        self.entries = catalog.releases or ((catalog.latest,) if catalog.latest else self.entries)
+        if not self.entries:
+            return
+        if catalog.known_anchor:
+            count = catalog.behind_count
+            self.intro.setText(f'主人，你落下了 {count} 个版本的故事哦～要听听看吗？' if count else
+                '主人，这一卷已经追完啦，来重温最新的故事吧～')
+        else:
+            self.intro.setText('主人，这里是可读取的版本日记；当前版本没有对应的发布档案。')
+            self.entries = catalog.available or self.entries
+        self.jump.blockSignals(True)
+        self.jump.clear()
+        for entry in self.entries:
+            self.jump.addItem(entry.tag)
+        self.jump.blockSignals(False)
+        # Open the oldest missed episode once; a background refresh preserves the page.
+        index = 0 if self._first else next((n for n, entry in enumerate(self.entries) if entry.tag == selected), 0)
+        self._first = False
+        self.go(index)
+
+    def go(self, index):
+        if self._closed or not 0 <= index < len(self.entries):
+            return
+        self.index = index
+        self._page_offline = False
+        entry = self.entries[index]
+        self._update_controls()
+        if entry.body.strip():
+            self._render(entry.body)
+        else:
+            self._render('正在轻轻翻开这一卷日记……')
+        if self._controller is not None:
+            following = self.entries[index + 1] if index + 1 < len(self.entries) else None
+            self._controller.request_page(entry, following)
+
+    def _update_controls(self):
+        if not self.entries:
+            return
+        entry = self.entries[self.index]
+        date = entry.published_at[:10] or '日期未提供'
+        self.position.setText(f'第 {self.index + 1}/{len(self.entries)} 版 · {entry.tag} · {date}')
+        self.previous.setEnabled(self.index > 0)
+        self.next.setEnabled(self.index + 1 < len(self.entries))
+        self.jump.setVisible(len(self.entries) > 10)
+        self.jump.blockSignals(True)
+        self.jump.setCurrentIndex(self.index)
+        self.jump.blockSignals(False)
+        self.latest.setText('看完了！开始更新吧～' if self.index == len(self.entries) - 1 else '跳到最新')
+        self._set_offline()
+
+    def _latest(self):
+        if self.index < len(self.entries) - 1:
+            self.go(len(self.entries) - 1)
+        elif self.dialog.download_button.isEnabled():
+            self.dialog.update_requested.emit()
+
+    def _render(self, body):
+        if self._closed:
+            return
+        def change():
+            if self._closed:
+                return
+            browser = self.dialog.notes
+            from types import SimpleNamespace
+            from update_checker import _display_release_notes, parse_version
+            tag=self.entries[self.index].tag if self.entries else self.dialog.release.tag
+            version=parse_version(tag) or self.dialog.release.version
+            display=_display_release_notes(SimpleNamespace(body=body,version=version),getattr(self.dialog,'lang','简体中文'))
+            browser.document().setMarkdown(safe_markdown(display),
+                QTextDocument.MarkdownFeature.MarkdownDialectGitHub | QTextDocument.MarkdownFeature.MarkdownNoHTML)
+            from update_checker import _format_release_notes
+            _format_release_notes(browser)
+        # Core navigation stays immediate. Animation only paints the body change.
+        if self._first:
+            change()
+        else:
+            from glass_ui import animate_content
+            animate_content(self.dialog.notes, change)
+
+    def _received_page(self, tag, page):
+        if not self._closed and self.entries and tag == self.entries[self.index].tag:
+            self._page_offline = page.offline
+            self._render(page.body)
+            self._set_offline()
+
+    def _set_offline(self):
+        offline = self._page_offline or bool(self.catalog and self.catalog.offline)
+        stale = bool(self.catalog and self.catalog.stale)
+        self.offline.setText('离线模式 · 正在阅读上次保存的日记' if offline else
+            '正在后台更新日记档案……' if stale else '本地信纸与插画 · 日记内容只读')
+
+    def _failed(self, message):
+        if not self._closed:
+            self.offline.setText('离线模式 · '+str(message))
+
+    def close(self, *_):
+        self._closed = True
+        if self._controller:
+            self._controller.close()

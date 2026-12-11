@@ -63,9 +63,9 @@ class IntegrationTests(unittest.TestCase):
         from update_checker import CURRENT_VERSION,parse_version
         from PySide6.QtWidgets import QLabel
         w=self.window
-        self.assertEqual(CURRENT_VERSION,'v1.5.1')
+        self.assertEqual(CURRENT_VERSION,'v1.6.0-preview.1')
         self.assertEqual(w.update_controller.current_version,parse_version(CURRENT_VERSION))
-        self.assertIn('1.5.1',w.edition.text())
+        self.assertIn('1.6 PREVIEW',w.edition.text())
         self.assertTrue(any(label.text()==CURRENT_VERSION for label in w.findChildren(QLabel)))
     def test_log_control_is_quiet_when_collapsed_and_selected_when_open(self):
         w=self.window

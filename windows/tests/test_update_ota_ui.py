@@ -112,7 +112,7 @@ class UpdateDualTrackUiTests(UpdateUiFixture):
         self.assertEqual(lists,['第一项','第二项'])
         self.assertTrue(all(format.lineHeight()>=150 for format in paragraphs))
         self.assertTrue(all(format.bottomMargin()>=8 for format in paragraphs))
-        self.assertGreaterEqual(dialog.notes.document().defaultFont().pointSizeF(),11)
+        self.assertEqual(dialog.notes.document().defaultFont().pointSizeF(),10.5)
         self.assertEqual(dialog.notes.font().weight(),updates.QFont.Weight.Normal)
         self.assertGreaterEqual(dialog.width(),650)
         dialog.deleteLater()
