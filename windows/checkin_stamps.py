@@ -4,7 +4,7 @@ from pathlib import Path
 import random
 import sys
 
-from PySide6.QtCore import Property, QEasingCurve, QPropertyAnimation, QRectF, Qt
+from PySide6.QtCore import Property, QDate, QEasingCurve, QPropertyAnimation, QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPen
 from PySide6.QtWidgets import QCalendarWidget, QLabel
 
@@ -63,6 +63,32 @@ class StampedCalendar(QCalendarWidget):
         super().__init__(parent)
         self.stamps={}
         self._stamp_icons={name:QIcon(str(stamp_path(name))) for name in STAMPS}
+        self._stamp_progress=1.0
+        self._animating_day=None
+        self.stamp_animation=QPropertyAnimation(self,b'stampProgress',self)
+        self.stamp_animation.setDuration(320)
+        self.stamp_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+    def get_stamp_progress(self):return self._stamp_progress
+    def set_stamp_progress(self,value):
+        self._stamp_progress=float(value)
+        if self._animating_day:self.updateCell(QDate.fromString(self._animating_day,'yyyy-MM-dd'))
+    stampProgress=Property(float,get_stamp_progress,set_stamp_progress)
+
+    def animate_stamp(self,day):
+        self.stamp_animation.stop()
+        self._animating_day=str(day)
+        self._stamp_progress=1.0
+        when=QDate.fromString(str(day),'yyyy-MM-dd')
+        if when.isValid():
+            self.setCurrentPage(when.year(),when.month())
+            self.setSelectedDate(when)
+        from glass_ui import animations_enabled
+        if animations_enabled(self):
+            self.stamp_animation.setStartValue(0.0)
+            self.stamp_animation.setEndValue(1.0)
+            self.stamp_animation.start()
+        self.updateCells()
 
     def set_stamps(self,values):
         self.stamps={day:name for day,name in values.items() if name in STAMPS}
@@ -79,12 +105,18 @@ class StampedCalendar(QCalendarWidget):
         painter.setPen(QPen(QColor('#65758a' if dark else '#d5dbe2'),.7))
         painter.setBrush(QColor(151,166,188,17 if dark else 12))
         painter.drawRoundedRect(area,7,7)
-        font=painter.font();font.setPointSizeF(8);painter.setFont(font)
-        painter.setPen(QColor('#c5cdd8' if dark else '#74808d'))
-        painter.drawText(rect.adjusted(1,1,-1,-rect.height()+14),Qt.AlignmentFlag.AlignHCenter|Qt.AlignmentFlag.AlignTop,str(day.day()))
-        size=max(12,min(27,rect.height()-15,rect.width()-12))
-        pixmap=self._stamp_icons[name].pixmap(size,size)
-        painter.drawPixmap(rect.center().x()-pixmap.width()//2,rect.bottom()-pixmap.height()-2,pixmap)
+        progress=self._stamp_progress if self._animating_day==day.toString('yyyy-MM-dd') else 1.0
+        if progress<1:
+            # The date fades underneath the landing stamp, then is not drawn.
+            painter.setOpacity(1-progress)
+            painter.setPen(QColor('#c5cdd8' if dark else '#74808d'))
+            painter.drawText(rect,Qt.AlignmentFlag.AlignCenter,str(day.day()))
+        side=max(14,min(34,rect.height()-5,rect.width()-10))
+        side=round(side*(1.55-.55*progress))
+        pixmap=self._stamp_icons[name].pixmap(side,side)
+        painter.setOpacity(progress)
+        painter.drawPixmap(rect.center().x()-pixmap.width()//2,
+            rect.center().y()-pixmap.height()//2-round(7*(1-progress)),pixmap)
         painter.restore()
 
 

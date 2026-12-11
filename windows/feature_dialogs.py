@@ -619,6 +619,7 @@ class CheckInDialog(GlassDialog):
         stamp=ensure_stamp(self.store,result.day)
         self.refresh()
         self.stamp_preview.set_stamp(stamp,animate=result.created)
+        if result.created:self.calendar.animate_stamp(result.day)
         refresh=getattr(self.parent_window,'refresh_reward_badge',None)
         if callable(refresh):refresh()
         refresh_background=getattr(self.parent_window,'refresh_background_controls',None)

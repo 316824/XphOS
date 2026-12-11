@@ -4,12 +4,13 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QDate
 from PySide6.QtGui import QImage,QPainter
 from PySide6.QtWidgets import QApplication,QWidget
+from PySide6.QtTest import QTest
 from app_state import AppState
 from feature_dialogs import CheckInDialog
 from checkin_stamps import STAMPS,ensure_stamp,month_stamps,stamp_path
@@ -79,6 +80,35 @@ class CheckInStampTests(unittest.TestCase):
             path=stamp_path(name)
             self.assertEqual(path.stat().st_size,expected[name])
             self.assertEqual(path.read_bytes()[:4],b'\0\0\1\0')
+
+    def test_new_stamp_animates_in_target_cell_and_then_stays_fixed(self):
+        from glass_ui import install_glass
+        manager=install_glass(self.app,force_motion=True)
+        manager.user_enabled=True
+        dialog=self.dialog();dialog.show();self.app.processEvents()
+        with patch('glass_ui.system_reduced_motion',return_value=False):
+            manager._motion_checked_at=0
+            dialog.check_in()
+            calendar=dialog.calendar
+            self.assertEqual(calendar._animating_day,QDate.currentDate().toString('yyyy-MM-dd'))
+            self.assertLess(calendar.get_stamp_progress(),1)
+            QTest.qWait(390)
+            self.assertEqual(calendar.get_stamp_progress(),1)
+            chosen=dict(calendar.stamps)
+            dialog.check_in()
+            self.assertEqual(calendar.stamps,chosen)
+            self.assertEqual(calendar.get_stamp_progress(),1)
+        manager.set_enabled(False)
+        manager.force_motion=False
+
+    def test_completed_cell_painter_does_not_draw_date_number(self):
+        from PySide6.QtCore import QRect
+        dialog=self.dialog();dialog.check_in()
+        painter=Mock()
+        painter.font.return_value=Mock()
+        dialog.calendar.paintCell(painter,QRect(0,0,60,42),QDate.currentDate())
+        painter.drawPixmap.assert_called_once()
+        painter.drawText.assert_not_called()
 
 
 if __name__=='__main__':unittest.main()

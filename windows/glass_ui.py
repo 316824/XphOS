@@ -361,6 +361,8 @@ class GlassPresentation(QObject):
                     feedback.hide()
 
     def eventFilter(self, watched, event):
+        if not self.user_enabled:
+            return False
         kind = event.type()
         if not isinstance(watched, QWidget):
             return False
