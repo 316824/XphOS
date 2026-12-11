@@ -25,6 +25,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Match the stable version provided by the verified Qt Android SDK download.
+  ANDROID_BUILD_TOOLS_VERSION: "37.0.0"
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -126,6 +130,9 @@ jobs:
       - name: Configure final Qt callbacks and installable native library names
         run: python scripts/patch_android_qt_bootstrap.py --configure-spec buildozer.spec
 
+      - name: Install and verify stable Android SDK build tools
+        run: python scripts/prepare_android_sdk.py --build-tools "$ANDROID_BUILD_TOOLS_VERSION"
+
       - name: Restore release signing key
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -152,8 +159,8 @@ jobs:
           mkdir -p android-release
           NDK_PATH="$(python -c 'import configparser; c=configparser.ConfigParser(interpolation=None); c.read("buildozer.spec"); print(c["app"]["android.ndk_path"])')"
           SDK_PATH="$(python -c 'import configparser; c=configparser.ConfigParser(interpolation=None); c.read("buildozer.spec"); print(c["app"]["android.sdk_path"])')"
-          APKSIGNER="$(find "$SDK_PATH/build-tools" -type f -name apksigner -print | sort -V | tail -n 1)"
-          test -n "$APKSIGNER" || { echo "Android APK signature verifier not found"; exit 1; }
+          APKSIGNER="$SDK_PATH/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner"
+          test -f "$APKSIGNER" || { echo "Pinned Android APK signature verifier not found"; exit 1; }
           REFERENCE_SHA="$(sha256sum "${APK_FILES[0]}" | cut -d' ' -f1)"
           for apk in "${APK_FILES[@]}"; do
             test "$(sha256sum "$apk" | cut -d' ' -f1)" = "$REFERENCE_SHA" || {
