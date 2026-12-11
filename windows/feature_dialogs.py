@@ -426,6 +426,8 @@ class CheckInDialog(GlassDialog):
                            (QPalette.ColorRole.Highlight,tokens['glow']),(QPalette.ColorRole.HighlightedText,'#ffffff')):
             palette.setColor(role,QColor(value))
         self.calendar.setPalette(palette)
+        self.calendar.setStyleSheet('QCalendarWidget QAbstractItemView {'
+            'selection-background-color:rgba(145,161,184,14);selection-color:'+tokens['text']+';outline:0;}')
         header=surface_qcolor(self,tokens['card'],'card')
         if header.alpha()<255:
             header.setAlpha(0)
@@ -601,7 +603,8 @@ class CheckInDialog(GlassDialog):
         # page-change listener; paint the actual displayed page, not stale args.
         year,month=self.calendar.yearShown(),self.calendar.monthShown()
         self.calendar.setDateTextFormat(QDate(),QTextCharFormat())
-        mark=QTextCharFormat(); mark.setBackground(QColor('#8963cf')); mark.setForeground(QColor('#ffffff'))
+        mark=QTextCharFormat();mark.setBackground(QColor(145,161,184,12))
+        mark.setForeground(QColor(self.parent_window.palette_tokens['text']))
         for day in self.store.checkin_dates(year,month):
             date=QDate.fromString(str(day),'yyyy-MM-dd')
             if date.isValid():self.calendar.setDateTextFormat(date,mark)
