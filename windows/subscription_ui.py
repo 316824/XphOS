@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 
 from PySide6.QtCore import Qt, QTimer, QSize, Slot
 from PySide6.QtGui import QIcon, QPixmap
+from glass_ui import GlassDialog
 from PySide6.QtWidgets import (
     QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
     QMessageBox, QPushButton, QVBoxLayout,
@@ -16,7 +17,7 @@ from background_ui import install_background_host
 from subscriptions import SubscriptionCheckWorker, SubscriptionStore, normalize_profile
 
 
-class SubscriptionDialog(QDialog):
+class SubscriptionDialog(GlassDialog):
     """Only visible rows request avatars; network workers belong to the app."""
     PAGE_SIZE = 20
 

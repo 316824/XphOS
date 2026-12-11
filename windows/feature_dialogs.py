@@ -4,10 +4,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QDate, QDateTime, QLocale, Qt, QPropertyAnimation, QEasingCurve, QTimer, QRect, QSignalBlocker
 from PySide6.QtGui import QColor, QPalette, QTextCharFormat, QPixmap, QIcon
+from glass_ui import GlassDialog
 from PySide6.QtWidgets import (QApplication, QCalendarWidget, QCheckBox, QComboBox,
     QDateTimeEdit, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QPushButton, QSpinBox, QTextEdit,
-    QTabWidget, QToolButton, QVBoxLayout)
+    QTabWidget, QToolButton, QVBoxLayout, QWidget)
 
 from background_ui import install_background_host
 from background_surfaces import surface_palette, surface_qcolor
@@ -59,7 +60,7 @@ class CopyFeedbackButton(QPushButton):
             QTimer.singleShot(20, lambda: self._move_to(target))
 
 
-class CloseChoice(QDialog):
+class CloseChoice(GlassDialog):
     def __init__(self,parent,tray_available):
         super().__init__(parent)
         self.choice='cancel'
@@ -96,7 +97,7 @@ class CloseChoice(QDialog):
         QTimer.singleShot(0,center)
 
 
-class ResumeChoice(QDialog):
+class ResumeChoice(GlassDialog):
     def __init__(self,parent,job):
         super().__init__(parent)
         self.choice='later'; lang=parent.lang
@@ -133,7 +134,7 @@ class ResumeChoice(QDialog):
         self.choice=choice; self.accept()
 
 
-class ActivationDialog(QDialog):
+class ActivationDialog(GlassDialog):
     def __init__(self,store,language='简体中文',parent=None):
         super().__init__(parent)
         import activation
@@ -227,7 +228,7 @@ class ActivationDialog(QDialog):
         self.error.clear(); self.token.setReadOnly(False); self.update_limit()
 
 
-class ScheduleDialog(QDialog):
+class ScheduleDialog(GlassDialog):
     def __init__(self,parent,runtime):
         super().__init__(parent)
         self.runtime=runtime; self.lang=parent.lang
@@ -306,7 +307,10 @@ class ScheduleDialog(QDialog):
         self.refresh()
 
 
-class CheckInCalendar(QCalendarWidget):
+from checkin_stamps import StampedCalendar, StampPreview, month_stamps, ensure_stamp, ensure_month_stamps
+
+
+class CheckInCalendar(StampedCalendar):
     """Bound page navigation too: Qt's date range only limits selection."""
     FIRST_DATE=QDate(2026,1,1)
     LAST_DATE=QDate(2099,12,31)
@@ -345,16 +349,17 @@ class CheckInCalendar(QCalendarWidget):
     def showNextYear(self):self._move_page(12)
 
 
-class CheckInDialog(QDialog):
+class CheckInDialog(GlassDialog):
     def __init__(self,parent,store):
         super().__init__(parent)
         self.parent_window=parent; self.store=store; self.lang=parent.lang
         install_background_host(self,getattr(parent,'background_store',None),'calendar')
-        self.setWindowTitle(tr(self.lang,'calendar')); self.resize(700,760)
-        layout=QVBoxLayout(self); layout.setContentsMargins(26,24,26,24); layout.setSpacing(12)
-        title=label(tr(self.lang,'calendar')); title.setStyleSheet('font-size:22px;font-weight:600')
+        self.setWindowTitle(tr(self.lang,'calendar')); self.resize(640,700)
+        layout=QVBoxLayout(self); layout.setContentsMargins(32,28,32,28); layout.setSpacing(16)
+        heading={'简体中文':'每日印记','繁體中文':'每日印記','English':'A daily keepsake','日本語':'毎日のしるし'}
+        title=label(heading.get(self.lang,heading['简体中文'])); title.setStyleSheet('font-size:23px;font-weight:500;letter-spacing:1px')
         layout.addWidget(title); layout.addWidget(label(tr(self.lang,'calendar_intro'),True))
-        self.stats=label(''); self.stats.setStyleSheet('font-size:17px;font-weight:600'); layout.addWidget(self.stats)
+        self.stats=label(''); self.stats.setStyleSheet('font-size:14px;font-weight:400'); layout.addWidget(self.stats)
         self.level=label(''); self.level.setStyleSheet('font-size:14px;font-weight:600'); layout.addWidget(self.level)
         self.calendar=CheckInCalendar(); self.calendar.setGridVisible(False); self.calendar.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
         self.calendar.setLocale(locale_for(self.lang))
@@ -366,14 +371,33 @@ class CheckInDialog(QDialog):
             if arrow:arrow.setIcon(icon(kind,tokens['muted']))
         self.calendar.currentPageChanged.connect(self.paint_month); layout.addWidget(self.calendar,1)
         self.message=label(''); layout.addWidget(self.message)
-        self.button=QPushButton(tr(self.lang,'checkin')); self.button.clicked.connect(self.check_in); layout.addWidget(self.button)
+        stamp_row=QHBoxLayout();stamp_row.setSpacing(16)
+        self.stamp_preview=StampPreview(self);stamp_row.addWidget(self.stamp_preview)
+        self.button=QPushButton(tr(self.lang,'checkin'));self.button.setObjectName('stampAction')
+        self.button.setMinimumHeight(42)
+        self.button.setStyleSheet('QPushButton#stampAction {background:transparent;border:1px solid rgba(145,161,184,90);border-radius:10px;padding:10px 20px;}'
+            'QPushButton#stampAction:hover {background:rgba(145,161,184,18);border-color:rgba(173,187,207,160);}'
+            'QPushButton#stampAction:disabled {border-color:rgba(145,161,184,40);color:#8592a4;}')
+        self.button.clicked.connect(self.check_in);stamp_row.addWidget(self.button,1);layout.addLayout(stamp_row)
+        self.rewards_toggle=QToolButton(self);self.rewards_toggle.setObjectName('stampRewardsToggle')
+        self.rewards_toggle.setCheckable(True);self.rewards_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.rewards_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.rewards_toggle.setText({'简体中文':'奖励与主题','繁體中文':'獎勵與主題','English':'Rewards & themes','日本語':'リワードとテーマ'}.get(self.lang,'奖励与主题'))
+        self.rewards_toggle.setStyleSheet('QToolButton#stampRewardsToggle {background:transparent;border:0;padding:7px 0;}')
+        layout.addWidget(self.rewards_toggle)
+        self.reward_section=QWidget(self);reward_layout=QVBoxLayout(self.reward_section)
+        reward_layout.setContentsMargins(0,0,0,0);reward_layout.setSpacing(10)
+        def reveal_rewards(opened):
+            self.reward_section.setVisible(opened)
+            self.rewards_toggle.setArrowType(Qt.ArrowType.DownArrow if opened else Qt.ArrowType.RightArrow)
+        self.rewards_toggle.toggled.connect(reveal_rewards)
         self.popular_button=QPushButton('今日画师推荐' if self.lang=='简体中文' else "Today's creator picks")
-        self.popular_button.clicked.connect(self.show_popular_recommendations); layout.addWidget(self.popular_button)
+        self.popular_button.clicked.connect(self.show_popular_recommendations); reward_layout.addWidget(self.popular_button)
         theme_row=QHBoxLayout()
         self.theme_label=label(''); theme_row.addWidget(self.theme_label)
         self.skin_combo=QComboBox(); self.skin_combo.currentIndexChanged.connect(self.change_skin); theme_row.addWidget(self.skin_combo,1)
-        layout.addLayout(theme_row)
-        self.skin_notice=label('',True); layout.addWidget(self.skin_notice)
+        reward_layout.addLayout(theme_row)
+        self.skin_notice=label('',True); reward_layout.addWidget(self.skin_notice)
         self.tabs=QTabWidget()
         # Keep the reward cabinet visually in the same language as the rest of
         # the application.  The stock tab style varies across Windows themes
@@ -387,8 +411,10 @@ class CheckInDialog(QDialog):
         self.achievement_list.setObjectName('rewardAchievements')
         self.tabs.addTab(self.badge_list,''); self.tabs.addTab(self.gallery_list,''); self.tabs.addTab(self.achievement_list,'')
         self._apply_reward_styles(tokens)
-        layout.addWidget(self.tabs,1)
-        layout.addWidget(label(tr(self.lang,'calendar_locked'),True))
+        reward_layout.addWidget(self.tabs,1)
+        reward_layout.addWidget(label(tr(self.lang,'calendar_locked'),True))
+        layout.addWidget(self.reward_section)
+        self.reward_section.hide()
         close=QPushButton(tr(self.lang,'ok')); close.clicked.connect(self.accept); layout.addWidget(close)
         self.refresh()
 
@@ -506,7 +532,10 @@ class CheckInDialog(QDialog):
         today=QDate.currentDate().toString('yyyy-MM-dd')
         dates=self.store.checkin_dates(QDate.currentDate().year(),QDate.currentDate().month())
         checked=today in dates
-        self.button.setEnabled(not checked); self.button.setText(tr(self.lang,'checked' if checked else 'checkin'))
+        captions={'简体中文':('盖下今日印记','今日已盖章'),'繁體中文':('蓋下今日印記','今日已蓋章'),
+            'English':('Stamp today','Stamped today'),'日本語':('今日のスタンプ','本日は押印済み')}
+        self.button.setEnabled(not checked);self.button.setText(captions.get(self.lang,captions['简体中文'])[int(checked)])
+        self.stamp_preview.set_stamp(month_stamps(self.store,today[:7]).get(today))
         milestone=total in (7,14,30,60,100,180,365) or (total>365 and total%100==0)
         self.message.setText(tr(self.lang,'milestone',total=total) if milestone else tr(self.lang,'affirmation'+str(total%3+1)))
         if hasattr(self,'popular_button'):
@@ -576,9 +605,17 @@ class CheckInDialog(QDialog):
         for day in self.store.checkin_dates(year,month):
             date=QDate.fromString(str(day),'yyyy-MM-dd')
             if date.isValid():self.calendar.setDateTextFormat(date,mark)
+        checked=self.store.checkin_dates(year,month)
+        stamps=ensure_month_stamps(self.store,f'{year:04}-{month:02}',checked)
+        self.calendar.set_stamps({day:name for day,name in stamps.items() if day in checked})
+        today=QDate.currentDate().toString('yyyy-MM-dd')
+        if today in stamps:self.stamp_preview.set_stamp(stamps[today])
 
     def check_in(self):
-        self.store.check_in(); self.refresh()
+        result=self.store.check_in()
+        stamp=ensure_stamp(self.store,result.day)
+        self.refresh()
+        self.stamp_preview.set_stamp(stamp,animate=result.created)
         refresh=getattr(self.parent_window,'refresh_reward_badge',None)
         if callable(refresh):refresh()
         refresh_background=getattr(self.parent_window,'refresh_background_controls',None)
@@ -609,7 +646,7 @@ class CheckInDialog(QDialog):
             self.accept(); handler(url)
 
 
-class ArtistCardsDialog(QDialog):
+class ArtistCardsDialog(GlassDialog):
     """Paged, deduplicated artist profile cabinet.
 
     Cards remain settings-backed and therefore survive restarts.  Clicking a

@@ -8,6 +8,7 @@ import tempfile
 import weakref
 
 from PySide6.QtCore import QObject,QThread,QTimer,QRect,QPoint,Qt,Signal,Slot,QCoreApplication
+from glass_ui import GlassDialog
 from PySide6.QtWidgets import QDialog,QLabel,QPushButton,QVBoxLayout,QCheckBox,QMessageBox
 
 from background_ui import install_background_host
@@ -193,7 +194,7 @@ class _PreviewPool(QObject):
         if not self.workers:self._release()
 
 
-class UpdatePreviewDialog(QDialog):
+class UpdatePreviewDialog(GlassDialog):
     def __init__(self,parent,profile,store=None):
         super().__init__(parent)
         self.parent_window=parent;self.profile=profile

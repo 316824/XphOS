@@ -1,11 +1,12 @@
 """Live failure view; every control acts on the main queue's scheduler."""
 from PySide6.QtCore import QTimer
+from glass_ui import GlassDialog
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QPushButton, QLabel
 from desktop_design import DownloadQueueWidget
 from ui_i18n import t, language_for
 
 
-class FailedQueueDialog(QDialog):
+class FailedQueueDialog(GlassDialog):
     def __init__(self,app):
         super().__init__(app)
         self.app=app

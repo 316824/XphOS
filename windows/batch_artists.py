@@ -1,6 +1,7 @@
 """A shared paste board; the workspace owns and advances the scan queue."""
 import re
 
+from glass_ui import GlassDialog
 from PySide6.QtWidgets import QDialog,QVBoxLayout,QLabel,QTextEdit,QDialogButtonBox
 from artist_lookup import input_profiles
 from link_utils import parse_url
@@ -31,7 +32,7 @@ def split_batch_inputs(value):
     return result
 
 
-class BatchArtistDialog(QDialog):
+class BatchArtistDialog(GlassDialog):
     def __init__(self,parent=None):
         super().__init__(parent);self.lang=language_for(parent)
         self.setWindowTitle(copy(parent,'title'));self.resize(580,440)

@@ -329,11 +329,12 @@ def import_code(store,code,subscription_store=None):
 
 from ui_i18n import t
 from PySide6.QtCore import Signal,QTimer
+from glass_ui import GlassDialog
 from PySide6.QtWidgets import (QApplication,QDialog,QLabel,QPlainTextEdit,QPushButton,
                               QTabWidget,QVBoxLayout,QHBoxLayout,QWidget)
 
 
-class ArtistMigrationDialog(QDialog):
+class ArtistMigrationDialog(GlassDialog):
     changed=Signal()
 
     def __init__(self,parent,store,subscription_store=None):

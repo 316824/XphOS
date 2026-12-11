@@ -1,5 +1,11 @@
 # Third-party notices
 
+The optional native Qt glass presentation is visually inspired by
+[Liquid Glass UI](https://github.com/bilalgursen/liquid-glass), an MIT-licensed
+project by Bilal Abdullah Gürşen. XphOS uses its own Qt painting and motion
+implementation; React, WebGL and that project's component source are not bundled.
+The local diary companion SVG is original XphOS artwork.
+
 XphOS's original application code is distributed under the MIT
 license in the repository root. The Windows executable also contains third-party
 software; those components retain their own copyrights and license terms.

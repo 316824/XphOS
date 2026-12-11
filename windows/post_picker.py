@@ -8,6 +8,7 @@ import re
 
 from PySide6.QtCore import QEvent, QEasingCurve, QPropertyAnimation, QRectF, QSize, Qt, Signal, QTimer
 from PySide6.QtGui import QColor, QIcon, QImageReader, QPainter, QPainterPath, QPixmap, QTransform
+from glass_ui import GlassDialog
 from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout,
     QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget, QComboBox)
 
@@ -220,7 +221,7 @@ class CoverCard(QFrame):
             super().keyPressEvent(event)
 
 
-class PostPicker(QDialog):
+class PostPicker(GlassDialog):
     CARD_BATCH_SIZE = 16
 
     def __init__(self, parent, titles, checkbox_class, text, *, embedded=False):

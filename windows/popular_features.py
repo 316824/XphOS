@@ -21,6 +21,7 @@ from PySide6.QtCore import (QThread, Signal, Slot, Qt, QSize, QUrl, QTimer,
     QEvent, QPoint, QEasingCurve, QPropertyAnimation, QBuffer, QByteArray,
     QIODevice, QCoreApplication)
 from PySide6.QtGui import QPixmap, QDesktopServices, QIcon, QImageReader
+from glass_ui import GlassDialog
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QGridLayout, QHBoxLayout,
     QLabel, QListWidget, QListWidgetItem, QMessageBox, QPushButton, QScrollArea,
     QVBoxLayout, QFileDialog, QWidget, QGraphicsOpacityEffect, QGraphicsScene,
@@ -492,7 +493,7 @@ class AttachmentDownloadWorker(QThread):
         self.result.emit(ok, failed, '\n'.join(errors)[:1000])
 
 
-class _WorkerDialog(QDialog):
+class _WorkerDialog(GlassDialog):
     """Retain workers until native finished; never delete a running QThread."""
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -820,7 +821,7 @@ class PostPreviewDialog(_WorkerDialog):
         self._full_requested[url] = item; self._image_queue.appendleft((url, True)); self._pump_images()
 
     def _show_full(self, title, pix):
-        viewer = QDialog(self); viewer.lang=self.lang
+        viewer = GlassDialog(self); viewer.lang=self.lang
         viewer.setProperty('pawchiveChromeControls','resize')
         viewer.setWindowTitle(title); viewer.resize(900, 700)
         body = QVBoxLayout(viewer); body.addWidget(_ZoomView(pix, viewer))
@@ -839,7 +840,7 @@ class PostPreviewDialog(_WorkerDialog):
         if choice == QMessageBox.StandardButton.Yes: QDesktopServices.openUrl(QUrl(url))
 
     def _open_attachment(self):
-        dialog = QDialog(self); dialog.lang=self.lang
+        dialog = GlassDialog(self); dialog.lang=self.lang
         dialog.setWindowTitle(_copy(self.lang,'attachment_choices')); layout = QVBoxLayout(dialog)
         downloadable = [item for item in self._attachments
                         if _file_host(urlparse(str(item.get('url') or '')).hostname)]

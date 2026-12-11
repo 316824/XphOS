@@ -11,6 +11,7 @@ import requests
 from bs4 import BeautifulSoup
 from PySide6.QtCore import QEvent, Qt, QThread, Signal, QTimer, QPointF, QRect, QRectF, QEasingCurve, QPropertyAnimation, Property, QSettings, QUrl, QSize
 from PySide6.QtGui import QColor, QPainter, QPen, QBrush, QRadialGradient, QFont, QPixmap, QIcon, QLinearGradient, QGradient, QFontMetricsF, QPainterPath, QDesktopServices
+from glass_ui import GlassDialog
 from PySide6.QtWidgets import QStyle, QStyleOptionButton
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QFileDialog, QComboBox, QTextEdit, QFrame,
@@ -1369,7 +1370,7 @@ class ScanCompletionOverlay(QWidget):
         event.accept()
 
 
-class ScanAnimation(QDialog):
+class ScanAnimation(GlassDialog):
     """A small playable Snake easter egg shown while profile pages are scanned."""
     def __init__(self,parent):
         super().__init__(parent); self.setFixedSize(560,470); self.setModal(False); self._allow_close=False

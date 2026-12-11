@@ -42,6 +42,14 @@ def run(window_class,argv=None):
     store=None; instance=None; runtime=None; window=None; language='简体中文'
     try:
         store=AppState(); language=store.get_setting('language','简体中文')
+        from glass_ui import install_glass
+        install_glass(app, settings=store)
+        # The plan module is also used as a protected, headless data core.
+        # Supply its dialog factory at the presentation entry point instead
+        # of rewriting its persisted-plan or destination logic.
+        from glass_ui import GlassDialog
+        import download_plan
+        download_plan.QDialog=GlassDialog
         install_qt_language(language)
         instance=SingleInstance(store.data_dir)
         if not instance.acquire():

@@ -4,6 +4,7 @@ from __future__ import annotations
 from copy import copy
 from http.cookiejar import Cookie
 from PySide6.QtCore import QTimer, QUrl, Signal
+from glass_ui import GlassDialog
 from PySide6.QtWidgets import (
     QApplication, QDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout,
 )
@@ -52,7 +53,7 @@ def network_cookie(cookie, default_domain=""):
     )
 
 
-class PixivWebLoginDialog(LoginTaskDialogMixin, QDialog):
+class PixivWebLoginDialog(LoginTaskDialogMixin, GlassDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.client = None

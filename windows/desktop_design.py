@@ -973,7 +973,7 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     w.heading = text_label('XphOS', 'brand')
     w.heading.setText('XphOS')
     header.addWidget(w.heading,1)
-    w.edition = text_label('DESKTOP  /  1.5.1', 'edition')
+    w.edition = text_label('DESKTOP  /  1.6 PREVIEW', 'edition')
     header.addWidget(w.edition)
     w.reward_badge = text_label('', 'rewardBadge')
     w.reward_badge.setMinimumWidth(120)
@@ -993,6 +993,20 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     w.resume_action=w.tools_menu.addAction('')
     w.background_action=w.tools_menu.addAction('')
     w.background_settings_action=w.tools_menu.addAction('')
+    w.motion_action=w.tools_menu.addAction('界面动效')
+    w.motion_action.setCheckable(True)
+    w.motion_action.setChecked(w.settings.value('ui/animations_enabled',True,type=bool))
+    def toggle_motion(enabled):
+        w.settings.setValue('ui/animations_enabled',bool(enabled))
+        from glass_ui import set_animations_enabled
+        set_animations_enabled(QApplication.instance(),enabled)
+        if w.services is not None:
+            w.services.store.set_setting('ui/animations_enabled',bool(enabled))
+    w.motion_action.toggled.connect(toggle_motion)
+    w.preview_updates_action=w.tools_menu.addAction('接收预发布更新')
+    w.preview_updates_action.setCheckable(True)
+    w.preview_updates_action.setChecked(w.settings.value('updates/include_prerelease',False,type=bool))
+    w.preview_updates_action.toggled.connect(lambda enabled:w.settings.setValue('updates/include_prerelease',bool(enabled)))
     w.schedule_action.triggered.connect(lambda: w.services.show_schedules() if w.services else None)
     w.calendar_action.triggered.connect(lambda: w.services.show_calendar() if w.services else None)
     w.subscription_action.triggered.connect(lambda: getattr(w, 'show_subscriptions', lambda: None)())
@@ -1421,7 +1435,8 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     footer_left.setSpacing(0)
     footer_left.addWidget(w.footer_hint)
     versions=QHBoxLayout()
-    versions.addWidget(text_label('v1.5.1','footerHint'))
+    from update_checker import CURRENT_VERSION
+    versions.addWidget(text_label(CURRENT_VERSION,'footerHint'))
     w.check_updates_button=QPushButton(t(w.lang,'检查更新'))
     w.check_updates_button.setObjectName('updateCheckButton')
     w.check_updates_button.setFlat(True)
@@ -1640,6 +1655,8 @@ def apply_style(w, dark, skin='default'):
         QCalendarWidget QToolButton {{background:transparent;color:{p['text']};border:0;padding:7px;}}
         QCalendarWidget QAbstractItemView {{background:{p['field']};color:{p['text']};selection-background-color:{p['glow']};selection-color:white;}}
     ''')
+    from glass_ui import glass_stylesheet
+    w.setStyleSheet(w.styleSheet()+glass_stylesheet(dark))
     w.stage_rail.set_theme(dark)
     w.workspace_heading.set_theme(dark)
     w.palette_tokens = p

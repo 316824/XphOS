@@ -14,6 +14,7 @@ from PySide6.QtCore import (QBuffer, QEvent, QObject, QPoint, QPointF, QRectF, Q
                             Signal)
 from PySide6.QtGui import (QBrush, QColor, QFont, QImage, QImageReader, QPainter,
                            QPainterPath, QPen, QPixmap)
+from glass_ui import GlassDialog
 from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout,
                                QGraphicsPixmapItem, QGraphicsRectItem,
                                QGraphicsScene, QGraphicsView, QHBoxLayout, QLabel,
@@ -624,7 +625,7 @@ def install_background_host(host, store, page, *, mode_getter=None):
     return layer
 
 
-class BackgroundEditorDialog(QDialog):
+class BackgroundEditorDialog(GlassDialog):
     """Choose a source image and save a bounded crop preview."""
 
     def __init__(self, parent, store, page='workspace', *, target_aspect=1.25,
@@ -742,7 +743,7 @@ class BackgroundEditorDialog(QDialog):
         self.accept()
 
 
-class BackgroundSettingsDialog(QDialog):
+class BackgroundSettingsDialog(GlassDialog):
     """Manage one background per interface without loading source images."""
 
     changed = Signal()

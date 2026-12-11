@@ -8,6 +8,7 @@ import requests
 from bs4 import BeautifulSoup
 from PySide6.QtCore import QObject, QThread, Signal, QTimer, Qt, QRectF, QBuffer, QIODevice
 from PySide6.QtGui import QImageReader, QPixmap, QPainter, QPainterPath, QColor, QFont
+from glass_ui import GlassDialog
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QHBoxLayout, QLabel, QPushButton, QMessageBox
 from shiboken6 import isValid
 
@@ -166,7 +167,7 @@ class ArtistChoiceCard(QPushButton):
         finally:painter.end()
 
 
-class ArtistPlatformDialog(QDialog):
+class ArtistPlatformDialog(GlassDialog):
     def __init__(self, parent, records):
         super().__init__(parent); self.lang=language_for(parent); self.selected_record=None
         self.setWindowTitle(text(parent,'select')); self.resize(470,355)
