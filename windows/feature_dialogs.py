@@ -425,9 +425,9 @@ class CheckInDialog(GlassDialog):
         for role,value in ((QPalette.ColorRole.Text,tokens['text']),(QPalette.ColorRole.WindowText,tokens['text']),
                            (QPalette.ColorRole.Highlight,tokens['glow']),(QPalette.ColorRole.HighlightedText,'#ffffff')):
             palette.setColor(role,QColor(value))
-        self.calendar.setPalette(palette)
         self.calendar.setStyleSheet('QCalendarWidget QAbstractItemView {'
             'selection-background-color:rgba(145,161,184,14);selection-color:'+tokens['text']+';outline:0;}')
+        self.calendar.setPalette(palette)
         header=surface_qcolor(self,tokens['card'],'card')
         if header.alpha()<255:
             header.setAlpha(0)
