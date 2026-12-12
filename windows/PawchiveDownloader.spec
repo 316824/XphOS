@@ -16,8 +16,9 @@ a = Analysis(
     pathex=[str(directory)],
     binaries=[],
     datas=[(str(directory / '1.ico'), '.'),(str(directory/'neko.ico'),'.'),
-           (str(directory/'activation_public.json'),'.'),
-           (str(directory/'assets/diary_companion.svg'),'assets')]+[
+           (str(directory/'activation_public.json'),'.')]+[
+               (str(directory/'assets/companions'/(name+'.png')),'assets/companions')
+               for name in ('butter','mint','calico')]+[
                (str(directory/'assets'/name),'assets') for name in
                ('cathead_butter.ico','cathead_calico.ico','cathead_mint.ico')]+translation_datas,
     # These modules are imported from menu/dialog callbacks, so keeping them
@@ -25,7 +26,7 @@ a = Analysis(
     # function-scope import analysis.
     hiddenimports=['artist_cards', 'popular_features', 'subscriptions', 'subscription_ui',
                    'queue_operations', 'queue_failure_ui','queue_recycle','recycle_ui','download_plan',
-                   'update_checker','release_story','release_diary_ui','glass_ui','checkin_stamps','artist_migration','download_settings',
+                   'update_checker','release_story','release_diary_ui','version_companions','glass_ui','glass_interactions','checkin_stamps','artist_migration','download_settings',
                    'static_download_plan','artist_lookup','batch_artists','subscription_preview','ota_update',
                    'background_surfaces','pixiv_integration','pixiv_plugin','source_journal',
                    'directory_easter_egg','startup_presentation','windows_identity','github_repository',

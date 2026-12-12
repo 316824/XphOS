@@ -3,9 +3,9 @@ from pathlib import Path
 import re
 import sys
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont, QFontDatabase, QPixmap, QTextDocument
-from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
+from PySide6.QtCore import Qt, QTimer, QSize, QRect
+from PySide6.QtGui import QFont, QFontDatabase, QPainter, QPixmap, QTextDocument
+from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QWidget
 
 from release_story import ReleaseStoryController, StoryRelease, EMPTY_DIARY
 
@@ -32,10 +32,55 @@ def safe_markdown(body):
     return body
 
 
+class CompanionPortrait(QWidget):
+    """Bundled RGBA illustration, fitted whole without clipping ears or brush."""
+    def __init__(self, parent=None, asset_directory=None):
+        super().__init__(parent)
+        self.setObjectName('diaryCompanion')
+        self.setAccessibleName('陪你阅读版本日记的小猫娘')
+        self.setMinimumWidth(132)
+        self.setMaximumWidth(240)
+        self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+        directory = asset_directory or (Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent))
+            / 'assets' / 'companions')
+        self._portraits = {name: QPixmap(str(Path(directory) / (name + '.png')))
+            for name in ('butter', 'mint', 'calico')}
+        self.name = None
+
+    def sizeHint(self):
+        return QSize(200, 300)
+
+    def show_companion(self, name):
+        if name is not None and (name not in self._portraits or self._portraits[name].isNull()):
+            raise OSError('本地猫娘插画缺失，请保留对应记录并重新安装完整程序。')
+        if self.name == name:
+            return
+        def change():
+            self.name = name
+            self.setAccessibleName('版本日记插画 · ' + {'butter': '奶黄', 'mint': '青绿', 'calico': '三花'}.get(name, '等待档案'))
+            self.update()
+        from glass_ui import animate_content
+        animate_content(self, change)
+
+    def paintEvent(self, event):
+        pixmap = self._portraits.get(self.name)
+        if pixmap is None or pixmap.isNull():
+            return
+        area = self.rect().adjusted(3, 3, -3, -3)
+        size = pixmap.size().scaled(area.size(), Qt.AspectRatioMode.KeepAspectRatio)
+        target = QRect(area.left() + (area.width() - size.width()) // 2,
+            area.bottom() - size.height() + 1, size.width(), size.height())
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawPixmap(target, pixmap)
+
+
 class ReleaseDiary:
     """Owns pagination, never owns or changes the update package selection."""
-    def __init__(self, dialog, current_tag=None, catalog=None, service=None):
+    def __init__(self, dialog, current_tag=None, catalog=None, service=None, *, companion_store=None):
         self.dialog = dialog
+        self.companion_store = companion_store
+        self._art_error = ''
         font=diary_font()
         dialog.setObjectName('updateDiary')
         dialog.setStyleSheet(dialog.styleSheet()+' QDialog#updateDiary QLabel, QDialog#updateDiary QPushButton,'
@@ -66,16 +111,7 @@ class ReleaseDiary:
         paper_layout.setContentsMargins(14, 14, 10, 14)
         layout.removeWidget(dialog.notes)
         paper_layout.addWidget(dialog.notes, 1)
-        self.companion = QLabel(self.paper)
-        self.companion.setObjectName('diaryCompanion')
-        self.companion.setAlignment(Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignHCenter)
-        self.companion.setFixedWidth(148)
-        asset = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent)) / 'assets' / 'diary_companion.svg'
-        pixmap = QPixmap(str(asset))
-        if not pixmap.isNull():
-            self.companion.setPixmap(pixmap.scaled(148, 310, Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation))
-        self.companion.setAccessibleName('陪你阅读版本日记的小猫娘')
+        self.companion = CompanionPortrait(self.paper)
         paper_layout.addWidget(self.companion)
         layout.insertWidget(2, self.paper, 1)
         self.paper.setStyleSheet('QFrame#releaseLetterPaper {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
@@ -186,7 +222,23 @@ class ReleaseDiary:
         self.jump.setCurrentIndex(self.index)
         self.jump.blockSignals(False)
         self.latest.setText('看完了！开始更新吧～' if self.index == len(self.entries) - 1 else '跳到最新')
+        self._update_companion(entry)
         self._set_offline()
+
+    def _update_companion(self, entry):
+        if self.companion_store is None:
+            return
+        try:
+            # The initial ReleaseInfo has no immutable GitHub ID. Read only
+            # until its catalogue entry arrives, avoiding a premature reroll
+            # when a release tag has been renamed since the previous install.
+            name = (self.companion_store.companion_for(entry) if self.catalog is not None
+                else self.companion_store.lookup(entry))
+            self.companion.show_companion(name)
+            self._art_error = ''
+        except OSError as error:
+            self.companion.show_companion(None)
+            self._art_error = str(error)
 
     def _latest(self):
         if self.index < len(self.entries) - 1:
@@ -226,8 +278,9 @@ class ReleaseDiary:
     def _set_offline(self):
         offline = self._page_offline or bool(self.catalog and self.catalog.offline)
         stale = bool(self.catalog and self.catalog.stale)
-        self.offline.setText('离线模式 · 正在阅读上次保存的日记' if offline else
+        status = ('离线模式 · 正在阅读上次保存的日记' if offline else
             '正在后台更新日记档案……' if stale else '本地信纸与插画 · 日记内容只读')
+        self.offline.setText(status + ('\n插画记录：' + self._art_error if self._art_error else ''))
 
     def _failed(self, message):
         if not self._closed:

@@ -29,7 +29,7 @@ from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QTextBlockForm
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QTextBrowser, QVBoxLayout, QProgressBar
 
 
-CURRENT_VERSION = 'v1.6.0-preview.1'
+CURRENT_VERSION = 'v1.6.0-preview.2'
 LATEST_RELEASE_API = repository.LATEST_API
 RELEASE_ROOT = repository.RELEASE_ROOT
 IGNORED_VERSION_KEY = 'update_checker.ignored_version'
@@ -412,7 +412,8 @@ class UpdateDialog(GlassDialog):
     update_requested = Signal()
     exit_requested = Signal()
 
-    def __init__(self, parent, release, *, mandatory=False, current_tag=None, catalog=None, story_service=None):
+    def __init__(self, parent, release, *, mandatory=False, current_tag=None, catalog=None, story_service=None,
+                 companion_store=None):
         super().__init__(parent)
         self.release=release;self.mandatory=bool(mandatory);self._allow_close=False
         self.lang=language_for(parent)
@@ -465,7 +466,7 @@ class UpdateDialog(GlassDialog):
         if self.mandatory:chrome.close.hide()
         from release_diary_ui import ReleaseDiary, diary_font
         self.heading.setFont(diary_font(16))
-        self.diary=ReleaseDiary(self,current_tag,catalog,story_service)
+        self.diary=ReleaseDiary(self,current_tag,catalog,story_service,companion_store=companion_store)
 
     def reject(self):
         if not self.mandatory or self._allow_close:super().reject()
@@ -533,6 +534,10 @@ class UpdateController(QObject):
         self._story_enabled=bool(story_enabled)
         self._story_catalog=None
         self._story_service=story_service
+        self._companion_store=None
+        if self._story_enabled and getattr(store,'data_dir',None) is not None:
+            from version_companions import CompanionStore
+            self._companion_store=CompanionStore(store.data_dir)
         if self._story_enabled and self._story_service is None:
             from release_story import get_story_service
             from pathlib import Path
@@ -655,7 +660,8 @@ class UpdateController(QObject):
         mandatory=self.release.version>self.current_version and requires_update(self.release,self.current_version)
         self._dialog=UpdateDialog(self.window,self.release,mandatory=mandatory,
             current_tag=('v'+self.current_version.canonical) if self._story_enabled else None,
-            catalog=self._story_catalog,story_service=self._story_service)
+            catalog=self._story_catalog,story_service=self._story_service,
+            companion_store=self._companion_store)
         self._dialog.ignored.connect(self.ignore_version)
         self._dialog.update_requested.connect(self._start_update)
         self._dialog.exit_requested.connect(self._exit_required)

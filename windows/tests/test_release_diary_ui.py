@@ -3,8 +3,10 @@ import os
 from pathlib import Path
 import sys
 import time
+import tempfile
 import unittest
 from unittest.mock import patch
+from dataclasses import replace
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -213,6 +215,67 @@ class DiaryTests(unittest.TestCase):
         self.assertTrue(code_formats)
         self.assertTrue(any(fmt.fontFixedPitch() or 'monospace' in ' '.join(fmt.fontFamilies() or []).lower()
             for fmt in code_formats))
+
+    def test_portraits_follow_release_identity_after_reopen_reordering_and_new_version(self):
+        from version_companions import CompanionStore
+        with tempfile.TemporaryDirectory(prefix='xphos-art-ui-') as folder:
+            choices = iter(('butter', 'mint', 'calico'))
+            store = CompanionStore(folder, chooser=lambda _: next(choices))
+            self.diary.companion_store = store
+            entries = tuple(replace(entry(i), payload={'id': 100 + i}) for i in (1, 2, 3))
+            self.diary.set_catalog(StoryCatalog(entries, entries, 'v1.0', True))
+            seen = {}
+            for i, release in enumerate(entries):
+                self.diary.go(i)
+                seen[release.tag] = self.diary.companion.name
+            self.assertEqual(set(seen.values()), {'butter', 'mint', 'calico'})
+            self.diary.companion_store = CompanionStore(folder, chooser=lambda _: self.fail('Rerolled existing release'))
+            reordered = (entries[2], entries[0], entries[1])
+            self.diary.set_catalog(StoryCatalog(reordered, reordered, 'v1.0', True))
+            for i, release in enumerate(reordered):
+                self.diary.go(i)
+                self.assertEqual(self.diary.companion.name, seen[release.tag])
+
+    def test_initial_idless_release_reads_only_until_catalogue_arrives(self):
+        from version_companions import CompanionStore
+        with tempfile.TemporaryDirectory(prefix='xphos-art-lookup-') as folder:
+            store = CompanionStore(Path(folder) / 'not-created')
+            self.diary.companion_store = store
+            self.diary._update_controls()
+            self.assertIsNone(self.diary.companion.name)
+            self.assertFalse(store.data_dir.exists())
+            actual = replace(entry(20), payload={'id': 920})
+            self.diary.set_catalog(StoryCatalog((actual,), (actual,), 'v1.0', True))
+            self.assertIsNotNone(self.diary.companion.name)
+            self.assertTrue(store.db_path.is_file())
+
+    def test_corrupt_mapping_is_visible_without_reroll_or_losing_update_action(self):
+        from version_companions import CompanionStore
+        with tempfile.TemporaryDirectory(prefix='xphos-art-corrupt-') as folder:
+            store = CompanionStore(folder, chooser=lambda _: self.fail('Must not reroll'))
+            store.db_path.write_bytes(b'corrupt retained data')
+            self.diary.companion_store = store
+            self.diary.set_catalog(self.catalog(2))
+            self.assertIsNone(self.diary.companion.name)
+            self.assertIn('插画记录', self.diary.offline.text())
+            self.assertEqual(store.db_path.read_bytes(), b'corrupt retained data')
+            self.assertTrue(self.dialog.download_button.isEnabled())
+
+    def test_three_bundled_portraits_have_real_alpha_and_fit_without_crop(self):
+        portrait = self.diary.companion
+        portrait.resize(180, 280)
+        for name in ('butter', 'mint', 'calico'):
+            pixmap = portrait._portraits[name]
+            self.assertFalse(pixmap.isNull())
+            image = pixmap.toImage()
+            self.assertTrue(image.hasAlphaChannel())
+            self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+            self.assertGreater(max(image.pixelColor(image.width() // 2, image.height() * y // 10).alpha()
+                for y in range(2, 9)), 240)
+            portrait.show_companion(name)
+            self.assertEqual(portrait.name, name)
+            # Rendering is fully local; the setUp network trap stays active.
+            self.assertFalse(portrait.grab().isNull())
 
 
 if __name__ == '__main__':
