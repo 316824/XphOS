@@ -94,17 +94,21 @@ class StampedCalendar(QCalendarWidget):
         self.stamps={day:name for day,name in values.items() if name in STAMPS}
         self.updateCells()
 
+    def _settle_motion(self):
+        self.stamp_animation.stop()
+        self._stamp_progress=1.0
+        self.updateCells()
+
     def paintCell(self,painter,rect,day):
         name=self.stamps.get(day.toString('yyyy-MM-dd'))
         if name not in STAMPS:
             return super().paintCell(painter,rect,day)
         painter.save()
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        area=QRectF(rect).adjusted(3,2,-3,-2)
         dark=self.palette().color(QPalette.ColorRole.Base).lightness()<128
-        painter.setPen(QPen(QColor('#65758a' if dark else '#d5dbe2'),.7))
-        painter.setBrush(QColor(151,166,188,17 if dark else 12))
-        painter.drawRoundedRect(area,7,7)
+        # Own the entire checked cell paint, including the selected date. The
+        # transparent icon sits directly on the calendar surface: no native
+        # selection, date format fill or decorative frame is painted beneath.
         progress=self._stamp_progress if self._animating_day==day.toString('yyyy-MM-dd') else 1.0
         if progress<1:
             # The date fades underneath the landing stamp, then is not drawn.
@@ -141,6 +145,11 @@ class StampPreview(QLabel):
         from glass_ui import animations_enabled
         if animate and animations_enabled(self):
             self.animation.setStartValue(1.18);self.animation.setEndValue(1.0);self.animation.start()
+        self.update()
+
+    def _settle_motion(self):
+        self.animation.stop()
+        self._zoom=1.0
         self.update()
 
     def paintEvent(self,event):

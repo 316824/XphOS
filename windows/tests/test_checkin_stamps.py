@@ -7,13 +7,13 @@ import unittest
 from unittest.mock import Mock,patch
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QDate
-from PySide6.QtGui import QImage,QPainter
-from PySide6.QtWidgets import QApplication,QWidget
+from PySide6.QtCore import QAbstractAnimation,QDate,QRect,Qt
+from PySide6.QtGui import QColor,QImage,QPainter,QPalette
+from PySide6.QtWidgets import QApplication,QTableView,QWidget
 from PySide6.QtTest import QTest
 from app_state import AppState
 from feature_dialogs import CheckInDialog
-from checkin_stamps import STAMPS,ensure_stamp,month_stamps,stamp_path
+from checkin_stamps import STAMPS,StampedCalendar,StampPreview,ensure_stamp,month_stamps,stamp_path
 
 
 class CheckInStampTests(unittest.TestCase):
@@ -102,13 +102,64 @@ class CheckInStampTests(unittest.TestCase):
         manager.force_motion=False
 
     def test_completed_cell_painter_does_not_draw_date_number(self):
-        from PySide6.QtCore import QRect
         dialog=self.dialog();dialog.check_in()
         painter=Mock()
         painter.font.return_value=Mock()
         dialog.calendar.paintCell(painter,QRect(0,0,60,42),QDate.currentDate())
         painter.drawPixmap.assert_called_once()
         painter.drawText.assert_not_called()
+        painter.drawRoundedRect.assert_not_called()
+        painter.fillRect.assert_not_called()
+
+    def test_stamp_leaves_background_pixels_untouched_in_light_and_dark_palettes(self):
+        calendar=StampedCalendar(self.parent)
+        day=QDate(2026,12,9);calendar.set_stamps({'2026-12-09':STAMPS[1]})
+        rect=QRect(0,0,80,46)
+        # Compare actual painted pixels to the original ICO composited onto the
+        # same surface, including transparent icon corners and the whole cell.
+        for color in ('#171e29','#faf8f4'):
+            palette=calendar.palette();palette.setColor(QPalette.ColorRole.Base,QColor(color))
+            calendar.setPalette(palette)
+            actual=QImage(80,46,QImage.Format.Format_ARGB32);actual.fill(QColor(color))
+            expected=actual.copy()
+            painter=QPainter(actual);calendar.paintCell(painter,rect,day);painter.end()
+            painter=QPainter(expected)
+            pixmap=calendar._stamp_icons[STAMPS[1]].pixmap(34,34)
+            painter.drawPixmap(rect.center().x()-pixmap.width()//2,
+                rect.center().y()-pixmap.height()//2,pixmap)
+            painter.end()
+            self.assertEqual(actual,expected,color)
+
+    def test_selected_stamped_date_has_no_native_selection_backing(self):
+        dialog=self.dialog();dialog.check_in();dialog.show();self.app.processEvents()
+        calendar=dialog.calendar;calendar._settle_motion()
+        day=QDate.currentDate();calendar.setSelectedDate(day);self.app.processEvents()
+        view=calendar.findChild(QTableView,'qt_calendar_calendarview')
+        rect=view.visualRect(view.currentIndex())
+        self.assertFalse(rect.isEmpty())
+        selected=view.viewport().grab(rect).toImage()
+        calendar.setSelectedDate(day.addDays(-1));self.app.processEvents()
+        unselected=view.viewport().grab(rect).toImage()
+        self.assertEqual(selected,unselected)
+        self.assertEqual(calendar.dateTextFormat(day).background().style(),Qt.BrushStyle.NoBrush)
+
+    def test_disabling_motion_during_stamp_finishes_both_visuals(self):
+        from glass_ui import install_glass
+        manager=install_glass(self.app,force_motion=True)
+        manager.user_enabled=True
+        dialog=self.dialog();dialog.show();self.app.processEvents()
+        with patch('glass_ui.system_reduced_motion',return_value=False):
+            manager._motion_checked_at=0
+            dialog.check_in()
+            self.assertEqual(dialog.calendar.stamp_animation.state(),QAbstractAnimation.State.Running)
+            self.assertEqual(dialog.stamp_preview.animation.state(),QAbstractAnimation.State.Running)
+            manager.set_enabled(False)
+            self.assertEqual(dialog.calendar.stamp_animation.state(),QAbstractAnimation.State.Stopped)
+            self.assertEqual(dialog.stamp_preview.animation.state(),QAbstractAnimation.State.Stopped)
+            self.assertEqual(dialog.calendar.get_stamp_progress(),1)
+            self.assertEqual(dialog.stamp_preview.get_zoom(),1)
+            self.assertIn(QDate.currentDate().toString('yyyy-MM-dd'),dialog.calendar.stamps)
+        manager.force_motion=False
 
 
 if __name__=='__main__':unittest.main()
