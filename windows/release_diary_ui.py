@@ -3,7 +3,7 @@ from pathlib import Path
 import re
 import sys
 
-from PySide6.QtCore import Qt, QTimer, QSize, QRect
+from PySide6.QtCore import QObject, QThreadPool, Qt, QTimer, QSize, QRect, Signal, Slot
 from PySide6.QtGui import QFont, QFontDatabase, QPainter, QPixmap, QTextDocument
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QWidget
 
@@ -46,6 +46,7 @@ class CompanionPortrait(QWidget):
         self._portraits = {name: QPixmap(str(Path(directory) / (name + '.png')))
             for name in ('butter', 'mint', 'calico')}
         self.name = None
+        self._scaled = QPixmap()
 
     def sizeHint(self):
         return QSize(200, 300)
@@ -57,6 +58,7 @@ class CompanionPortrait(QWidget):
             return
         def change():
             self.name = name
+            self._scaled = QPixmap()
             self.setAccessibleName('版本日记插画 · ' + {'butter': '奶黄', 'mint': '青绿', 'calico': '三花'}.get(name, '等待档案'))
             self.update()
         from glass_ui import animate_content
@@ -70,17 +72,27 @@ class CompanionPortrait(QWidget):
         size = pixmap.size().scaled(area.size(), Qt.AspectRatioMode.KeepAspectRatio)
         target = QRect(area.left() + (area.width() - size.width()) // 2,
             area.bottom() - size.height() + 1, size.width(), size.height())
+        scale = self.devicePixelRatioF()
+        pixels = size * scale
+        if self._scaled.size() != pixels:
+            self._scaled = pixmap.scaled(pixels, Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation)
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        painter.drawPixmap(target, pixmap)
+        painter.drawPixmap(target, self._scaled)
 
 
-class ReleaseDiary:
+class ReleaseDiary(QObject):
     """Owns pagination, never owns or changes the update package selection."""
+    portrait_ready = Signal(int, object, str)
+
     def __init__(self, dialog, current_tag=None, catalog=None, service=None, *, companion_store=None):
+        super().__init__(dialog)
         self.dialog = dialog
         self.companion_store = companion_store
         self._art_error = ''
+        self._portrait_request = 0
+        self._rendered_page = None
+        self.portrait_ready.connect(self._present_portrait, Qt.ConnectionType.QueuedConnection)
         font=diary_font()
         dialog.setObjectName('updateDiary')
         dialog.setStyleSheet(dialog.styleSheet()+' QDialog#updateDiary QLabel, QDialog#updateDiary QPushButton,'
@@ -146,11 +158,11 @@ class ReleaseDiary:
         layout.insertLayout(3, controls)
         layout.insertWidget(4, self.offline)
         self._render(dialog.release.body)
-        from release_story import StoryRelease
         single = StoryRelease(dialog.release.tag, dialog.release.name, dialog.release.body,
             '', dialog.release.url)
         self.entries = (single,)
-        self._update_controls()
+        if catalog is None:
+            self._update_controls()
         dialog.finished.connect(self.close)
         dialog.destroyed.connect(self.close)
         if current_tag is not None:
@@ -158,11 +170,11 @@ class ReleaseDiary:
             self._controller.catalogReady.connect(self.set_catalog)
             self._controller.pageReady.connect(self._received_page)
             self._controller.failed.connect(self._failed)
-            if catalog is not None:
-                self.set_catalog(catalog)
-            else:
+            if catalog is None:
                 # Let construction finish before even cached signals are delivered.
                 QTimer.singleShot(0, lambda: self._request_catalog() if not self._closed else None)
+        if catalog is not None:
+            self.set_catalog(catalog)
 
     def _request_catalog(self):
         settings = getattr(self.dialog.parentWidget(), 'settings', None)
@@ -221,24 +233,48 @@ class ReleaseDiary:
         self.jump.blockSignals(True)
         self.jump.setCurrentIndex(self.index)
         self.jump.blockSignals(False)
-        self.latest.setText('看完了！开始更新吧～' if self.index == len(self.entries) - 1 else '跳到最新')
+        self.refresh_latest_action()
         self._update_companion(entry)
         self._set_offline()
+
+    def refresh_latest_action(self):
+        at_end = self.index == len(self.entries) - 1
+        self.latest.setText('看完了！开始更新吧～' if at_end else '跳到最新')
+        self.latest.setEnabled(not at_end or self.dialog.download_button.isEnabled())
 
     def _update_companion(self, entry):
         if self.companion_store is None:
             return
+        self._portrait_request += 1
+        request = self._portrait_request
+        self._art_error = ''
+        # ReleaseInfo does not carry a GitHub ID. Avoid assigning a new tag
+        # before the catalogue can identify it as an existing renamed release.
+        select = (self.companion_store.companion_for if self.catalog is not None
+            else self.companion_store.lookup)
+        def read_portrait():
+            try:
+                name, message = select(entry), ''
+            except OSError as error:
+                name, message = None, str(error)
+            try:
+                self.portrait_ready.emit(request, name, message)
+            except RuntimeError:
+                # The dialog was destroyed while its database was busy.
+                return
+        QThreadPool.globalInstance().start(read_portrait)
+
+    @Slot(int, object, str)
+    def _present_portrait(self, request, name, message):
+        if self._closed or request != self._portrait_request:
+            return
         try:
-            # The initial ReleaseInfo has no immutable GitHub ID. Read only
-            # until its catalogue entry arrives, avoiding a premature reroll
-            # when a release tag has been renamed since the previous install.
-            name = (self.companion_store.companion_for(entry) if self.catalog is not None
-                else self.companion_store.lookup(entry))
             self.companion.show_companion(name)
-            self._art_error = ''
+            self._art_error = message
         except OSError as error:
             self.companion.show_companion(None)
             self._art_error = str(error)
+        self._set_offline()
 
     def _latest(self):
         if self.index < len(self.entries) - 1:
@@ -249,13 +285,16 @@ class ReleaseDiary:
     def _render(self, body):
         if self._closed:
             return
+        tag = self.entries[self.index].tag if self.entries else self.dialog.release.tag
+        if self._rendered_page == (tag, body):
+            return
+        self._rendered_page = (tag, body)
         def change():
             if self._closed:
                 return
             browser = self.dialog.notes
             from types import SimpleNamespace
             from update_checker import _display_release_notes, parse_version
-            tag=self.entries[self.index].tag if self.entries else self.dialog.release.tag
             version=parse_version(tag) or self.dialog.release.version
             display=_display_release_notes(SimpleNamespace(body=body,version=version),getattr(self.dialog,'lang','简体中文'))
             browser.document().setMarkdown(safe_markdown(display),

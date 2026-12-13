@@ -92,6 +92,14 @@ class UpdateDiaryIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(dialog)
         self.assertFalse(dialog.mandatory)
         self.assertFalse(dialog.download_button.isEnabled())
+        self.assertTrue(dialog.diary.latest.isEnabled())
+        with patch('glass_ui.animate_content', side_effect=lambda widget, change: change()) as transition:
+            dialog.diary.latest.click()
+            self.assertEqual(dialog.diary.index, 1)
+            self.assertEqual(transition.call_count, 1)
+        self.assertFalse(dialog.diary.latest.isEnabled())
+        dialog.diary.previous.click()
+        self.assertTrue(dialog.diary.latest.isEnabled())
         with patch.object(updates.sys,'frozen',True,create=True),patch('ota_update.OtaDownloadWorker') as ota:
             controller._start_update()
             ota.assert_not_called()

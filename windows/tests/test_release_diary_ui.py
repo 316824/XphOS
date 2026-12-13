@@ -12,6 +12,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QCoreApplication, QEvent, QUrl, Signal
 from PySide6.QtGui import QFont, QTextDocument, QTextFormat
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QPushButton, QVBoxLayout
 import release_diary_ui as diary_ui
 from release_story import StoryCatalog, StoryPage, StoryRelease
@@ -68,6 +69,22 @@ class DiaryTests(unittest.TestCase):
     def catalog(self, count=15, *, known=True, offline=False):
         releases = tuple(entry(index + 1) for index in range(count))
         return StoryCatalog(releases if known else (), releases, 'v1.0', known, offline)
+
+    def wait_for_portrait(self, change):
+        completed = []
+        ready = self.diary.portrait_ready
+        def remember(request, name, error):
+            completed.append(request)
+        ready.connect(remember)
+        try:
+            change()
+            deadline = time.monotonic() + 2
+            while self.diary._portrait_request not in completed and time.monotonic() < deadline:
+                QTest.qWait(10)
+            self.assertIn(self.diary._portrait_request, completed)
+            self.app.processEvents()
+        finally:
+            ready.disconnect(remember)
 
     def document_images(self):
         images = []
@@ -223,17 +240,17 @@ class DiaryTests(unittest.TestCase):
             store = CompanionStore(folder, chooser=lambda _: next(choices))
             self.diary.companion_store = store
             entries = tuple(replace(entry(i), payload={'id': 100 + i}) for i in (1, 2, 3))
-            self.diary.set_catalog(StoryCatalog(entries, entries, 'v1.0', True))
+            self.wait_for_portrait(lambda: self.diary.set_catalog(StoryCatalog(entries, entries, 'v1.0', True)))
             seen = {}
             for i, release in enumerate(entries):
-                self.diary.go(i)
+                self.wait_for_portrait(lambda: self.diary.go(i))
                 seen[release.tag] = self.diary.companion.name
             self.assertEqual(set(seen.values()), {'butter', 'mint', 'calico'})
             self.diary.companion_store = CompanionStore(folder, chooser=lambda _: self.fail('Rerolled existing release'))
             reordered = (entries[2], entries[0], entries[1])
-            self.diary.set_catalog(StoryCatalog(reordered, reordered, 'v1.0', True))
+            self.wait_for_portrait(lambda: self.diary.set_catalog(StoryCatalog(reordered, reordered, 'v1.0', True)))
             for i, release in enumerate(reordered):
-                self.diary.go(i)
+                self.wait_for_portrait(lambda: self.diary.go(i))
                 self.assertEqual(self.diary.companion.name, seen[release.tag])
 
     def test_initial_idless_release_reads_only_until_catalogue_arrives(self):
@@ -241,11 +258,11 @@ class DiaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='xphos-art-lookup-') as folder:
             store = CompanionStore(Path(folder) / 'not-created')
             self.diary.companion_store = store
-            self.diary._update_controls()
+            self.wait_for_portrait(self.diary._update_controls)
             self.assertIsNone(self.diary.companion.name)
             self.assertFalse(store.data_dir.exists())
             actual = replace(entry(20), payload={'id': 920})
-            self.diary.set_catalog(StoryCatalog((actual,), (actual,), 'v1.0', True))
+            self.wait_for_portrait(lambda: self.diary.set_catalog(StoryCatalog((actual,), (actual,), 'v1.0', True)))
             self.assertIsNotNone(self.diary.companion.name)
             self.assertTrue(store.db_path.is_file())
 
@@ -255,11 +272,19 @@ class DiaryTests(unittest.TestCase):
             store = CompanionStore(folder, chooser=lambda _: self.fail('Must not reroll'))
             store.db_path.write_bytes(b'corrupt retained data')
             self.diary.companion_store = store
-            self.diary.set_catalog(self.catalog(2))
+            self.wait_for_portrait(lambda: self.diary.set_catalog(self.catalog(2)))
             self.assertIsNone(self.diary.companion.name)
             self.assertIn('插画记录', self.diary.offline.text())
             self.assertEqual(store.db_path.read_bytes(), b'corrupt retained data')
             self.assertTrue(self.dialog.download_button.isEnabled())
+
+    def test_late_portrait_cannot_replace_the_current_episode(self):
+        self.diary.set_catalog(self.catalog(3))
+        self.diary.companion_store = type('Store', (), {'companion_for': lambda _, entry: 'mint'})()
+        self.wait_for_portrait(lambda: self.diary.go(2))
+        self.diary.portrait_ready.emit(self.diary._portrait_request - 1, 'calico', '')
+        self.app.processEvents()
+        self.assertEqual(self.diary.companion.name, 'mint')
 
     def test_three_bundled_portraits_have_real_alpha_and_fit_without_crop(self):
         portrait = self.diary.companion

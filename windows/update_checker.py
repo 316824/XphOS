@@ -509,6 +509,7 @@ class UpdateDialog(GlassDialog):
 
     def set_update_busy(self,busy):
         self.download_button.setEnabled(not busy)
+        self.diary.refresh_latest_action()
         if self.ignore_button:self.ignore_button.setEnabled(not busy)
         if self.later_button:self.later_button.setText(t(self.lang,'取消下载' if busy else '稍后再说'))
 
@@ -629,7 +630,7 @@ class UpdateController(QObject):
                 if self._dialog is not None:
                     self._dialog.download_button.setEnabled(False)
                     self._dialog.download_button.setText('当前版本无需更新')
-                    self._dialog.diary.latest.setEnabled(False)
+                    self._dialog.diary.refresh_latest_action()
             return
         mandatory=requires_update(release,self.current_version)
         ignored=parse_version(self._ignored)
