@@ -8,11 +8,12 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QCoreApplication, QEvent, QSettings, QTimer
+from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEasingCurve, QEvent, QSettings, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import (QApplication, QGraphicsDropShadowEffect, QLabel,
-    QMessageBox, QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QGraphicsDropShadowEffect, QLabel,
+    QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget)
 import glass_ui as glass
+from download_pawchive_images import GlowButton, GlowCheckBox, SoftComboBox, ThemeSwitch
 
 
 class GlassMotionTests(unittest.TestCase):
@@ -192,6 +193,159 @@ class GlassMotionTests(unittest.TestCase):
         self.assertEqual(clicks, [True])
         self.assertTrue(button._glass_feedback.testAttribute(glass.Qt.WidgetAttribute.WA_TransparentForMouseEvents))
         self.assertIsNone(button.graphicsEffect())
+
+    def legacy_controls(self):
+        window = QWidget()
+        layout = QVBoxLayout(window)
+        button = GlowButton('Download')
+        check = GlowCheckBox('Option')
+        calls = []
+        switch = ThemeSwitch(calls.append)
+        combo = SoftComboBox()
+        combo.addItems(['One', 'Two'])
+        for control in (button, check, switch, combo):
+            layout.addWidget(control)
+        self.windows.append(window)
+        window.show()
+        self.app.processEvents()
+        return button, check, switch, combo, calls
+
+    def test_disabling_motion_settles_legacy_controls_and_never_restarts_them(self):
+        button, check, switch, combo, calls = self.legacy_controls()
+        button.animate_hover(1.0)
+        check.setChecked(True)
+        switch.toggle()
+        combo.showPopup()
+        self.assertEqual(button.hover_animation.state(), QAbstractAnimation.State.Running)
+        self.assertEqual(check.ripple_anim.state(), QAbstractAnimation.State.Running)
+        self.assertEqual(switch.animation.state(), QAbstractAnimation.State.Running)
+        self.assertIsNotNone(combo.popup_animation)
+        popup_target = combo.popup_animation.endValue()
+        self.manager.set_enabled(False)
+        self.assertEqual(button.hover_animation.state(), QAbstractAnimation.State.Stopped)
+        self.assertEqual(check.ripple_anim.state(), QAbstractAnimation.State.Stopped)
+        self.assertEqual(check.getRipple(), 0.0)
+        self.assertEqual(switch.animation.state(), QAbstractAnimation.State.Stopped)
+        self.assertEqual(switch.getOffset(), 44.0)
+        self.assertEqual(combo.view().window().geometry(), popup_target)
+        self.assertIsNone(combo.popup_animation)
+        combo.hidePopup()
+        button.animate_hover(0.0)
+        check.setChecked(False)
+        check.setChecked(True)
+        switch.toggle()
+        combo.showPopup()
+        self.assertEqual(button.hover_animation.state(), QAbstractAnimation.State.Stopped)
+        self.assertEqual(check.ripple_anim.state(), QAbstractAnimation.State.Stopped)
+        self.assertEqual(switch.animation.state(), QAbstractAnimation.State.Stopped)
+        self.assertEqual(switch.getOffset(), 4.0)
+        self.assertIsNone(combo.popup_animation)
+        self.assertEqual(calls, [False, True])
+        combo.hidePopup()
+
+    def test_disabling_motion_removes_page_overlay_but_keeps_functional_timers(self):
+        window = QWidget()
+        label = QLabel('Before', window)
+        window.resize(200, 100)
+        self.windows.append(window)
+        window.show()
+        self.app.processEvents()
+        ticks = []
+        progress = QTimer(window)
+        progress.setInterval(5)
+        progress.timeout.connect(lambda: ticks.append(True))
+        progress.start()
+        glass.animate_content(window, lambda: label.setText('After'))
+        overlay = window._glass_content_overlay
+        self.assertIsNotNone(overlay)
+        self.manager.set_enabled(False)
+        self.assertIsNone(window._glass_content_overlay)
+        self.assertFalse(overlay.isVisible())
+        self.assertIsNone(overlay.graphicsEffect())
+        self.assertEqual(label.text(), 'After')
+        QTest.qWait(25)
+        self.assertTrue(progress.isActive())
+        self.assertTrue(ticks)
+
+    def test_reduced_motion_menu_explains_effective_state_and_preserves_preference(self):
+        window = QWidget()
+        self.windows.append(window)
+        menu = QMenu(window)
+        action = menu.addAction('Motion')
+        system_action = glass.bind_motion_menu(menu, action, self.app, self.settings)
+        button = GlowButton('Download', window)
+        window.show()
+        button.animate_hover(1.0)
+        with patch.object(glass, 'system_reduced_motion', return_value=True):
+            self.manager.refresh_policy()
+            self.assertFalse(action.isChecked())
+            self.assertFalse(action.isEnabled())
+            self.assertIn('系统已关闭', action.text())
+            self.assertTrue(self.settings.value(glass.ANIMATION_KEY, False, bool))
+            self.assertTrue(self.manager.user_enabled)
+            self.assertEqual(button.hover_animation.state(), QAbstractAnimation.State.Stopped)
+            with patch.object(glass.QDesktopServices, 'openUrl') as open_url:
+                system_action.trigger()
+                self.assertEqual(open_url.call_args.args[0].toString(), 'ms-settings:easeofaccess-visualeffects')
+        self.manager.refresh_policy()
+        self.assertTrue(action.isChecked())
+        self.assertTrue(action.isEnabled())
+
+    def test_feedback_uses_context_without_changing_clicks_or_text_effects(self):
+        window = QWidget()
+        layout = QVBoxLayout(window)
+        cases = [('primaryButton', 'primary'), ('toolButton', 'tool'), ('stopButton', 'danger')]
+        buttons = []
+        clicks = []
+        for name, kind in cases:
+            button = QPushButton('Readable action')
+            button.setObjectName(name)
+            layout.addWidget(button)
+            button.clicked.connect(lambda checked=False, key=name: clicks.append(key))
+            buttons.append(button)
+        self.windows.append(window)
+        window.show()
+        self.app.processEvents()
+        for button, (name, expected) in zip(buttons, cases):
+            QTest.mousePress(button, glass.Qt.MouseButton.LeftButton)
+            feedback = button._glass_feedback
+            self.assertEqual(feedback.kind, expected)
+            self.assertTrue(feedback._pressed)
+            QTest.mouseRelease(button, glass.Qt.MouseButton.LeftButton)
+            expected_curve = QEasingCurve.Type.OutBack if expected == 'primary' else QEasingCurve.Type.OutCubic
+            self.assertEqual(feedback.press_animation.easingCurve().type(), expected_curve)
+            self.assertIsNone(button.graphicsEffect())
+        self.assertEqual(clicks, [name for name, kind in cases])
+        self.manager.set_enabled(False)
+        for button in buttons:
+            self.assertFalse(button._glass_feedback.isVisible())
+            self.assertEqual(button._glass_feedback.press_animation.state(), QAbstractAnimation.State.Stopped)
+
+    def test_exclusive_choice_lens_travels_and_snaps_without_changing_selection(self):
+        window = QWidget()
+        layout = QVBoxLayout(window)
+        group = QButtonGroup(window)
+        buttons = [QPushButton('Pawchive'), QPushButton('Pixiv')]
+        for button in buttons:
+            button.setCheckable(True)
+            group.addButton(button)
+            layout.addWidget(button)
+        buttons[0].setChecked(True)
+        self.windows.append(window)
+        window.show()
+        self.app.processEvents()
+        lens = group._glass_lens
+        buttons[1].click()
+        self.assertEqual(lens.animation.state(), QAbstractAnimation.State.Running)
+        self.assertTrue(lens.testAttribute(glass.Qt.WidgetAttribute.WA_TransparentForMouseEvents))
+        self.manager.set_enabled(False)
+        self.assertEqual(lens.animation.state(), QAbstractAnimation.State.Stopped)
+        self.assertEqual(lens.get_rect(), lens._target)
+        self.assertFalse(lens.isVisible())
+        self.assertIs(group.checkedButton(), buttons[1])
+        buttons[0].click()
+        self.assertEqual(lens.animation.state(), QAbstractAnimation.State.Stopped)
+        self.assertEqual(lens.get_rect(), lens._target)
 
 
 if __name__ == '__main__':

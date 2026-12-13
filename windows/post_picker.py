@@ -493,10 +493,21 @@ class PostPicker(GlassDialog):
         self.top_button.raise_()
 
     def back_to_top(self):
+        from glass_ui import animations_enabled
         self.scroll_animation.stop()
+        if not animations_enabled(self):
+            self.scroll.verticalScrollBar().setValue(0)
+            return
         self.scroll_animation.setStartValue(self.scroll.verticalScrollBar().value())
         self.scroll_animation.setEndValue(0)
         self.scroll_animation.start()
+
+    def _settle_motion(self):
+        if hasattr(self, 'scroll_animation'):
+            running = self.scroll_animation.state() == self.scroll_animation.State.Running
+            self.scroll_animation.stop()
+            if running:
+                self.scroll.verticalScrollBar().setValue(0)
 
     def eventFilter(self, watched, event):
         if self._closed:

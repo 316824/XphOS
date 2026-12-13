@@ -493,12 +493,17 @@ class Particle:
 
 class GlowButton(QPushButton):
     def __init__(self,*a):
-        super().__init__(*a); self.setProperty('animatedGlow',True); self.hover=0.; self.hover_animation=QPropertyAnimation(self,b'hoverLevel',self); self.hover_animation.setDuration(240); self.hover_animation.setEasingCurve(QEasingCurve.Type.OutCubic); self.setMouseTracking(True)
+        super().__init__(*a); self.setProperty('animatedGlow',True); self.hover=0.; self.hover_animation=QPropertyAnimation(self,b'hoverLevel',self); self.hover_animation.setDuration(125); self.hover_animation.setEasingCurve(QEasingCurve.Type.OutCubic); self.setMouseTracking(True)
     def getHover(self): return self.hover
     def setHover(self,value): self.hover=float(value); self.update()
     hoverLevel=Property(float,getHover,setHover)
     def animate_hover(self,target):
-        self.hover_animation.stop(); self.hover_animation.setStartValue(self.hover); self.hover_animation.setEndValue(target); self.hover_animation.start()
+        from glass_ui import animations_enabled
+        self.hover_animation.stop()
+        if not animations_enabled(self): self.setHover(target); return
+        self.hover_animation.setStartValue(self.hover); self.hover_animation.setEndValue(target); self.hover_animation.start()
+    def _settle_motion(self):
+        self.hover_animation.stop(); self.setHover(1.0 if self.underMouse() else 0.0)
     def enterEvent(self,e): self.animate_hover(1.0); super().enterEvent(e)
     def leaveEvent(self,e): self.animate_hover(0.0); super().leaveEvent(e)
     def paintEvent(self,e):
@@ -583,12 +588,17 @@ class ThemeSwitch(QAbstractButton):
     def __init__(self, callback):
         # Keep the original visible switch dimensions; expanded hit area is handled by App.eventFilter.
         super().__init__(); self.setFixedSize(76,36); self.setCursor(Qt.CursorShape.PointingHandCursor); self.dark=True; self.offset=4.0; self.callback=callback
-        self.animation=QPropertyAnimation(self,b'offsetProp',self); self.animation.setDuration(420); self.animation.setEasingCurve(QEasingCurve.Type.InOutCubic); self.pressed.connect(self.toggle)
+        self.animation=QPropertyAnimation(self,b'offsetProp',self); self.animation.setDuration(220); self.animation.setEasingCurve(QEasingCurve.Type.OutCubic); self.pressed.connect(self.toggle)
     def getOffset(self): return self.offset
     def setOffset(self,v): self.offset=float(v); self.update()
     offsetProp=Property(float,getOffset,setOffset)
     def toggle(self):
-        self.dark=not self.dark; self.callback(self.dark); self.animation.stop(); self.animation.setStartValue(self.offset); self.animation.setEndValue(4.0 if self.dark else 44.0); self.animation.start()
+        from glass_ui import animations_enabled
+        self.dark=not self.dark; self.callback(self.dark); self.animation.stop()
+        if not animations_enabled(self): self._settle_motion(); return
+        self.animation.setStartValue(self.offset); self.animation.setEndValue(4.0 if self.dark else 44.0); self.animation.start()
+    def _settle_motion(self):
+        self.animation.stop(); self.setOffset(4.0 if self.dark else 44.0)
     def paintEvent(self,e):
         p=QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setPen(Qt.PenStyle.NoPen); p.setBrush(QColor('#18315c' if self.dark else '#f2c94c')); p.drawRoundedRect(self.rect(),18,18)
@@ -608,8 +618,8 @@ class ThemeSwitch(QAbstractButton):
 class GlowCheckBox(QCheckBox):
     def __init__(self,*args):
         super().__init__(*args); self.setAttribute(Qt.WidgetAttribute.WA_Hover,True); self._glow=0.0
-        self.glow_anim=QPropertyAnimation(self,b'glowLevel',self); self.glow_anim.setDuration(420); self.glow_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._ripple=0.0; self.ripple_anim=QPropertyAnimation(self,b'rippleLevel',self); self.ripple_anim.setDuration(620); self.ripple_anim.setStartValue(0.0); self.ripple_anim.setEndValue(1.0); self.ripple_anim.setEasingCurve(QEasingCurve.Type.OutCubic); self.ripple_anim.finished.connect(self.finish_ripple); self.stateChanged.connect(self.checked_ripple)
+        self.glow_anim=QPropertyAnimation(self,b'glowLevel',self); self.glow_anim.setDuration(125); self.glow_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._ripple=0.0; self.ripple_anim=QPropertyAnimation(self,b'rippleLevel',self); self.ripple_anim.setDuration(280); self.ripple_anim.setStartValue(0.0); self.ripple_anim.setEndValue(1.0); self.ripple_anim.setEasingCurve(QEasingCurve.Type.OutCubic); self.ripple_anim.finished.connect(self.finish_ripple); self.stateChanged.connect(self.checked_ripple)
     def getGlow(self): return self._glow
     def setGlow(self,value):
         self._glow=float(value); self.update(); self.refresh_effect()
@@ -619,17 +629,27 @@ class GlowCheckBox(QCheckBox):
         self._ripple=float(value); self.update(); self.refresh_effect()
     rippleLevel=Property(float,getRipple,setRipple)
     def checked_ripple(self,state):
+        from glass_ui import animations_enabled
+        if not animations_enabled(self): self.ripple_anim.stop(); self.setRipple(0.0); return
         if state:
             self.ripple_anim.stop(); self._ripple=0.0; self.ripple_anim.start()
+    def _settle_motion(self):
+        self.glow_anim.stop(); self.ripple_anim.stop()
+        self.setGlow(1.0 if self.underMouse() else 0.0); self.setRipple(0.0)
+    def animate_glow(self,target):
+        from glass_ui import animations_enabled
+        self.glow_anim.stop()
+        if not animations_enabled(self): self.setGlow(target); return
+        self.glow_anim.setStartValue(self._glow); self.glow_anim.setEndValue(target); self.glow_anim.start()
     def finish_ripple(self):
         self.setRipple(0.0)
     def refresh_effect(self):
         from control_effects import refresh_checkbox_effect
         refresh_checkbox_effect(self)
     def enterEvent(self,event):
-        self.glow_anim.stop(); self.glow_anim.setStartValue(self._glow); self.glow_anim.setEndValue(1.0); self.glow_anim.start(); super().enterEvent(event)
+        self.animate_glow(1.0); super().enterEvent(event)
     def leaveEvent(self,event):
-        self.glow_anim.stop(); self.glow_anim.setStartValue(self._glow); self.glow_anim.setEndValue(0.0); self.glow_anim.start(); super().leaveEvent(event)
+        self.animate_glow(0.0); super().leaveEvent(event)
     def paintEvent(self,event):
         super().paintEvent(event)
         opt=QStyleOptionButton(); self.initStyleOption(opt); indicator=self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator,opt,self)
@@ -658,11 +678,20 @@ class SoftComboBox(QComboBox):
             p.drawPath(arrow)
         finally: p.end()
     def showPopup(self):
+        from glass_ui import animations_enabled
         if self.view().window().isVisible(): return
+        self._settle_motion()
         super().showPopup(); popup=self.view().window()
-        if popup and popup.isVisible():
+        if popup and popup.isVisible() and animations_enabled(self):
             final=popup.geometry(); start=QRect(final.x(),final.y()-12,final.width(),final.height()); popup.setGeometry(start)
-            self.popup_animation=QPropertyAnimation(popup,b'geometry',self); self.popup_animation.setDuration(260); self.popup_animation.setStartValue(start); self.popup_animation.setEndValue(final); self.popup_animation.setEasingCurve(QEasingCurve.Type.OutCubic); self.popup_animation.start()
+            self.popup_animation=QPropertyAnimation(popup,b'geometry',self); self.popup_animation.setDuration(200); self.popup_animation.setStartValue(start); self.popup_animation.setEndValue(final); self.popup_animation.setEasingCurve(QEasingCurve.Type.OutCubic); self.popup_animation.start()
+    def _settle_motion(self):
+        if self.popup_animation is not None:
+            self.popup_animation.stop()
+            self.view().window().setGeometry(self.popup_animation.endValue())
+            self.popup_animation.deleteLater(); self.popup_animation=None
+    def hidePopup(self):
+        self._settle_motion(); super().hidePopup()
 
 class RainbowProgress(QWidget):
     def __init__(self): super().__init__(); self.value=0; self.indeterminate=False; self.phase=0; self.setFixedHeight(24)
@@ -1447,18 +1476,32 @@ class ScanAnimation(GlassDialog):
         overlay.setGeometry(self.rect())
         overlay.clicked.connect(self.finish_completion)
         overlay.raise_()
+        self._completion_overlay = overlay
+        overlay.show()
+        from glass_ui import animations_enabled
+        if not animations_enabled(self):
+            return
         effect = QGraphicsOpacityEffect(overlay)
         effect.setOpacity(0.0)
         overlay.setGraphicsEffect(effect)
-        self._completion_overlay = overlay
-        overlay.show()
         animation = QPropertyAnimation(effect, b'opacity', overlay)
-        animation.setDuration(520)
+        animation.setDuration(250)
         animation.setStartValue(0.0)
         animation.setEndValue(1.0)
         animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         overlay._fade_animation = animation
+        animation.finished.connect(self._settle_motion)
         animation.start()
+
+    def _settle_motion(self):
+        overlay = self._completion_overlay
+        if overlay is not None:
+            animation = getattr(overlay, '_fade_animation', None)
+            if animation is not None:
+                animation.stop()
+                animation.deleteLater()
+                overlay._fade_animation = None
+            overlay.setGraphicsEffect(None)
 
     def finish_completion(self):
         callback = self._completion_callback

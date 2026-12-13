@@ -395,6 +395,8 @@ class QueueItemWidget(QFrame):
     def _button(self, text, action):
         button = QPushButton(text)
         button.setObjectName('queueAction')
+        if action == 'cancel':
+            button.setProperty('glassFeedbackKind', 'danger')
         button.setFixedSize(25, 25)
         button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         button.setToolTip(action)
@@ -994,15 +996,12 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     w.background_action=w.tools_menu.addAction('')
     w.background_settings_action=w.tools_menu.addAction('')
     w.motion_action=w.tools_menu.addAction('界面动效')
-    w.motion_action.setCheckable(True)
-    w.motion_action.setChecked(w.settings.value('ui/animations_enabled',True,type=bool))
-    def toggle_motion(enabled):
-        w.settings.setValue('ui/animations_enabled',bool(enabled))
-        from glass_ui import set_animations_enabled
-        set_animations_enabled(QApplication.instance(),enabled)
+    def save_motion_preference(enabled):
         if w.services is not None:
             w.services.store.set_setting('ui/animations_enabled',bool(enabled))
-    w.motion_action.toggled.connect(toggle_motion)
+    from glass_ui import bind_motion_menu
+    w.system_motion_action=bind_motion_menu(w.tools_menu,w.motion_action,
+        QApplication.instance(),w.settings,save_motion_preference)
     w.preview_updates_action=w.tools_menu.addAction('接收预发布更新')
     w.preview_updates_action.setCheckable(True)
     w.preview_updates_action.setChecked(w.settings.value('updates/include_prerelease',False,type=bool))
@@ -1330,6 +1329,7 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     w.queue_select_all_button.hide()
     queue_toolbar.addWidget(w.queue_select_all_button)
     w.queue_delete_button=QPushButton()
+    w.queue_delete_button.setProperty('glassFeedbackKind', 'danger')
     w.queue_delete_button.setObjectName('queueBulkButton');w.queue_delete_button.setFixedHeight(32)
     w.queue_delete_button.hide()
     queue_toolbar.addWidget(w.queue_delete_button)

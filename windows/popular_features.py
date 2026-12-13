@@ -582,9 +582,11 @@ class RecommendationCard(QPushButton):
         self._tag_effect = QGraphicsOpacityEffect(self.artist_tag)
         self.artist_tag.setGraphicsEffect(self._tag_effect); self._tag_effect.setOpacity(0)
         self._tag_motion = QPropertyAnimation(self.artist_tag, b'pos', self)
-        self._tag_motion.setDuration(180); self._tag_motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._tag_motion.setDuration(145); self._tag_motion.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._tag_fade = QPropertyAnimation(self._tag_effect, b'opacity', self)
-        self._tag_fade.setDuration(180)
+        self._tag_fade.setDuration(145)
+        self._tag_fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._tag_visible = False
 
     def _tag_position(self):
         return QPoint(self.width() - self.artist_tag.width() - 7,
@@ -594,17 +596,30 @@ class RecommendationCard(QPushButton):
         super().resizeEvent(event); self.artist_tag.move(self._tag_position())
 
     def enterEvent(self, event):
+        from glass_ui import animations_enabled
+        self._tag_visible = True
         self.artist_tag.raise_()
         self._tag_motion.stop(); self._tag_fade.stop()
+        if not animations_enabled(self):
+            self._settle_motion(); super().enterEvent(event); return
         self._tag_motion.setStartValue(self._tag_position() + QPoint(20, 0))
         self._tag_motion.setEndValue(self._tag_position())
         self._tag_fade.setStartValue(self._tag_effect.opacity()); self._tag_fade.setEndValue(1)
         self._tag_motion.start(); self._tag_fade.start(); super().enterEvent(event)
 
     def leaveEvent(self, event):
+        from glass_ui import animations_enabled
+        self._tag_visible = False
+        if not animations_enabled(self):
+            self._settle_motion(); super().leaveEvent(event); return
         self._tag_fade.stop()
         self._tag_fade.setStartValue(self._tag_effect.opacity()); self._tag_fade.setEndValue(0)
         self._tag_fade.start(); super().leaveEvent(event)
+
+    def _settle_motion(self):
+        self._tag_motion.stop(); self._tag_fade.stop()
+        self.artist_tag.move(self._tag_position())
+        self._tag_effect.setOpacity(1.0 if self._tag_visible else 0.0)
 
 
 class PopularRecommendationsDialog(_WorkerDialog):

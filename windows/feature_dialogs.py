@@ -35,29 +35,49 @@ class CopyFeedbackButton(QPushButton):
         self._animation = None
 
     def _move_to(self, target):
+        from glass_ui import animations_enabled
         if self._animation is not None:
             self._animation.stop()
+            self._animation.deleteLater()
+            self._animation = None
+        if not animations_enabled(self):
+            self.setGeometry(self._press_rect or target)
+            return
         animation = QPropertyAnimation(self, b'geometry', self)
-        animation.setDuration(95)
+        animation.setDuration(115)
         animation.setEasingCurve(QEasingCurve.Type.OutCubic)
         animation.setStartValue(self.geometry())
         animation.setEndValue(target)
         animation.start()
         self._animation = animation
 
+    def _settle_motion(self):
+        if self._animation is not None:
+            self._animation.stop()
+        if self._press_rect is not None:
+            self.setGeometry(self._press_rect)
+            self._press_rect = None
+
     def mousePressEvent(self, event):
-        self._press_rect = self.geometry()
-        rect = QRect(self._press_rect)
-        dx = max(1, int(rect.width() * .035)); dy = max(1, int(rect.height() * .06))
-        rect.adjust(dx, dy, -dx, -dy)
-        self._move_to(rect)
+        from glass_ui import animations_enabled
+        if self._press_rect is None:
+            self._press_rect = self.geometry()
+        if animations_enabled(self):
+            rect = QRect(self._press_rect)
+            dx = max(1, int(rect.width() * .035)); dy = max(1, int(rect.height() * .06))
+            rect.adjust(dx, dy, -dx, -dy)
+            self._move_to(rect)
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
         super().mouseReleaseEvent(event)
         if self._press_rect is not None:
             target = QRect(self._press_rect)
-            QTimer.singleShot(20, lambda: self._move_to(target))
+            self._move_to(target)
+            if self._animation is None:
+                self._press_rect = None
+            else:
+                self._animation.finished.connect(self._settle_motion)
 
 
 class CloseChoice(GlassDialog):

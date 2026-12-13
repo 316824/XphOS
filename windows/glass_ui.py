@@ -7,22 +7,26 @@ import os
 import time
 from weakref import WeakSet
 
-from PySide6.QtCore import (QAbstractAnimation, QEasingCurve, QEvent, QObject,
-    QParallelAnimationGroup, QPoint, Property, QPropertyAnimation, QRectF, Qt,
-    QTimer)
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRadialGradient
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, Signal, QSignalBlocker,
+    QParallelAnimationGroup, QPoint, QPropertyAnimation, Qt, QTimer, QUrl)
+from PySide6.QtGui import QDesktopServices, QPainter
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication,
     QComboBox, QDialog, QGraphicsOpacityEffect, QLineEdit, QMenu, QMessageBox,
-    QSlider, QWidget)
+    QSlider, QTabBar, QWidget)
 from shiboken6 import isValid
+from glass_interactions import FeedbackOverlay as _FeedbackOverlay, SelectionLens
 
 
 ANIMATION_KEY = 'ui/animations_enabled'
 OPEN_MS = 225
 CLOSE_MS = 175
 CONTENT_MS = 250
-FEEDBACK_MS = 125
 RISE_PX = 10
+_FEEDBACK_EVENTS = frozenset((
+    QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.MouseButtonPress,
+    QEvent.Type.MouseButtonRelease, QEvent.Type.MouseMove,
+    QEvent.Type.FocusIn, QEvent.Type.FocusOut,
+))
 
 
 def _truth(value):
@@ -97,6 +101,7 @@ class SurfaceMotion(QObject):
         self._clear_effect()
         if isValid(self.widget) and self.final_pos is not None:
             self.widget.move(self.final_pos)
+        self.final_pos = None
         if finish and callback and isValid(self.widget):
             callback()
 
@@ -144,6 +149,7 @@ class SurfaceMotion(QObject):
         self._clear_effect()
         if isValid(self.widget) and self.final_pos is not None:
             self.widget.move(self.final_pos)
+        self.final_pos = None
         if group is not None:
             group.deleteLater()
         if callback and isValid(self.widget):
@@ -252,65 +258,9 @@ class GlassMessageBox(_MotionDialogMixin, QMessageBox):
         return cls._static(QMessageBox.Icon.Question, parent, title, text, buttons, defaultButton)
 
 
-class _FeedbackOverlay(QWidget):
-    def __init__(self, control):
-        super().__init__(control)
-        self._level = 0.0
-        self._pressed = False
-        self.setObjectName('glassFeedbackOverlay')
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.animation = QPropertyAnimation(self, b'level', self)
-        self.animation.setDuration(FEEDBACK_MS)
-        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.animation.finished.connect(lambda: self.hide() if self._level <= 0 else None)
-        self.hide()
-
-    def get_level(self):
-        return self._level
-
-    def set_level(self, value):
-        self._level = max(0.0, min(1.0, float(value)))
-        self.update()
-        if not self._level and self.animation.state() != QAbstractAnimation.State.Running:
-            self.hide()
-
-    level = Property(float, get_level, set_level)
-
-    def transition(self, level, pressed=False):
-        self._pressed = pressed
-        self.setGeometry(self.parentWidget().rect())
-        self.show()
-        self.raise_()
-        self.animation.stop()
-        self.animation.setStartValue(self._level)
-        self.animation.setEndValue(level)
-        self.animation.start()
-
-    def paintEvent(self, event):
-        if self._level <= 0:
-            return
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(1.0, 1.0, -1.0, -1.0)
-        radius = min(12.0, rect.height()/2)
-        gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        gradient.setColorAt(0, QColor(255, 255, 255, int(25*self._level)))
-        gradient.setColorAt(0.50, QColor(150, 202, 255, int(5*self._level)))
-        gradient.setColorAt(1, QColor(109, 164, 240, int((17 if self._pressed else 8)*self._level)))
-        painter.setBrush(gradient)
-        painter.setPen(QPen(QColor(197, 224, 255, int(105*self._level)), 1.0))
-        painter.drawRoundedRect(rect, radius, radius)
-        if self._pressed:
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(218, 239, 255, int(70*self._level)), 1.0))
-            painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), max(1, radius-2), max(1, radius-2))
-        painter.end()
-
-
 class GlassPresentation(QObject):
+    motion_changed = Signal()
+
     def __init__(self, app, settings=None, force_motion=False):
         super().__init__(app)
         self.app = app
@@ -319,8 +269,9 @@ class GlassPresentation(QObject):
         self.force_motion = bool(force_motion)
         self._motion_checked_at = 0.0
         self._reduced = False
-        self._surfaces = WeakSet()
         self._feedback = WeakSet()
+        self._lenses = WeakSet()
+        self._policy_enabled = None
         self._message_box_methods = {}
         # Keep the public Qt type and every existing call/mock site intact.
         # Real desktop static dialogs use the animated subclass; offscreen
@@ -331,6 +282,12 @@ class GlassPresentation(QObject):
                 setattr(QMessageBox, name, getattr(GlassMessageBox, name))
             app.aboutToQuit.connect(self._restore_message_boxes)
         app.installEventFilter(self)
+        # Check a changed Windows preference even while the UI is idle. This
+        # timer only updates policy; download/progress timers are untouched.
+        self.policy_timer = QTimer(self)
+        self.policy_timer.setInterval(2000)
+        self.policy_timer.timeout.connect(self.refresh_policy)
+        self.policy_timer.start()
 
     def _restore_message_boxes(self):
         for name, original in self._message_box_methods.items():
@@ -338,33 +295,99 @@ class GlassPresentation(QObject):
                 setattr(QMessageBox, name, original)
         self._message_box_methods.clear()
 
+    def refresh_policy(self):
+        self._motion_checked_at = 0.0
+        return self.enabled()
+
+    def reduced_motion(self):
+        self.enabled()
+        return self._reduced
+
     def enabled(self):
         now = time.monotonic()
         if now-self._motion_checked_at > 2.0:
             self._reduced = system_reduced_motion()
             self._motion_checked_at = now
         platform_has_motion = self.force_motion or self.app.platformName() not in {'offscreen', 'minimal'}
-        return self.user_enabled and platform_has_motion and not self._reduced
+        effective = self.user_enabled and platform_has_motion and not self._reduced
+        if effective != self._policy_enabled:
+            self._policy_enabled = effective
+            self.app.setProperty('xphosAnimationsEnabled', effective)
+            if not effective:
+                self._settle_all()
+            self.motion_changed.emit()
+        return effective
 
     def set_enabled(self, enabled):
         self.user_enabled = bool(enabled)
         _write_setting(self.settings, self.user_enabled)
-        self.app.setProperty('xphosAnimationsEnabled', self.user_enabled)
-        if not self.enabled():
-            for widget in self.app.allWidgets():
-                surface = getattr(widget, '_glass_motion', None)
-                if surface and isValid(surface):
-                    surface.stop(finish=True)
-            for feedback in list(self._feedback):
-                if isValid(feedback):
-                    feedback.animation.stop()
-                    feedback.hide()
+        self.refresh_policy()
+        self.motion_changed.emit()
+
+    def _settle_all(self):
+        for widget in self.app.allWidgets():
+            if not isValid(widget):
+                continue
+            surface = getattr(widget, '_glass_motion', None)
+            if surface and isValid(surface):
+                surface.stop(finish=True)
+            settle = getattr(widget, '_settle_motion', None)
+            if callable(settle):
+                settle()
+            overlay = getattr(widget, '_glass_content_overlay', None)
+            if overlay is not None and isValid(overlay):
+                overlay.finish()
+        for feedback in list(self._feedback):
+            if isValid(feedback):
+                feedback.settle()
+        for lens in list(self._lenses):
+            if isValid(lens):
+                lens.settle()
+
+    def _selection(self, control):
+        """Animate an existing exclusive choice, without changing its value."""
+        if isinstance(control, QTabBar):
+            if getattr(control, '_glass_lens', None) is None:
+                lens = SelectionLens(control, self.enabled)
+                control._glass_lens = lens
+                self._lenses.add(lens)
+                def update(index):
+                    if isValid(control) and 0 <= index < control.count():
+                        lens.travel(control.tabRect(index))
+                control.currentChanged.connect(update)
+                update(control.currentIndex())
+            return
+        if not isinstance(control, QAbstractButton) or not control.isCheckable():
+            return
+        group = control.group()
+        if group is None or not group.exclusive():
+            return
+        buttons = group.buttons()
+        parent = control.parentWidget()
+        if len(buttons) < 2 or parent is None or any(b.parentWidget() is not parent for b in buttons):
+            return
+        if getattr(group, '_glass_lens', None) is None:
+            lens = SelectionLens(parent, self.enabled)
+            group._glass_lens = lens
+            self._lenses.add(lens)
+            def update(button, checked):
+                if checked and isValid(button):
+                    lens.travel(button.geometry())
+            group.buttonToggled.connect(update)
+            if group.checkedButton() is not None:
+                lens.travel(group.checkedButton().geometry())
 
     def eventFilter(self, watched, event):
-        if not self.user_enabled:
-            return False
         kind = event.type()
+        if kind not in _FEEDBACK_EVENTS and kind not in (QEvent.Type.Show, QEvent.Type.Close):
+            return False
         if not isinstance(watched, QWidget):
+            return False
+        if kind == QEvent.Type.Show:
+            self._selection(watched)
+        # Policy changes are delivered by the settings action and policy timer.
+        # Avoid a system query on every mouse movement or large list relayout.
+        if not self._policy_enabled:
             return False
         if kind == QEvent.Type.Show and watched.isWindow():
             if isinstance(watched, (QDialog, QMenu)) and not isinstance(watched, _MotionDialogMixin):
@@ -390,22 +413,23 @@ class GlassPresentation(QObject):
                                 watched.setProperty('glassClosePass', False)
                     surface.run(False, finish)
                 return True
-        elif kind in (QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.MouseButtonPress,
-                      QEvent.Type.MouseButtonRelease, QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+        elif kind in _FEEDBACK_EVENTS:
             eligible = isinstance(watched, (QAbstractButton, QLineEdit, QComboBox, QSlider, QAbstractSpinBox))
             if eligible and watched.isEnabled() and not watched.property('glassFeedbackDisabled'):
                 feedback = getattr(watched, '_glass_feedback', None)
-                if self.enabled():
-                    if feedback is None:
-                        feedback = _FeedbackOverlay(watched)
-                        watched._glass_feedback = feedback
-                        self._feedback.add(feedback)
-                    pressed = kind == QEvent.Type.MouseButtonPress
-                    active = pressed or watched.underMouse() or watched.hasFocus()
-                    feedback.transition(1.0 if active else 0.0, pressed)
-                elif feedback is not None:
-                    feedback.animation.stop()
-                    feedback.hide()
+                if feedback is None:
+                    feedback = _FeedbackOverlay(watched)
+                    watched._glass_feedback = feedback
+                    self._feedback.add(feedback)
+                    watched.setMouseTracking(True)
+                if kind in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress, QEvent.Type.Enter):
+                    feedback.point_at(event.position())
+                    if kind == QEvent.Type.MouseMove and feedback.isVisible():
+                        return False
+                pressed = (kind == QEvent.Type.MouseButtonPress or
+                           feedback._pressed and kind not in (QEvent.Type.MouseButtonRelease, QEvent.Type.FocusOut))
+                active = pressed or watched.underMouse() or watched.hasFocus()
+                feedback.transition(1.0 if active else 0.0, pressed)
         return False
 
 
@@ -423,12 +447,56 @@ def install_glass(app=None, settings=None, force_motion=None):
         manager.user_enabled = _read_setting(settings)
     if force_motion is not None:
         manager.force_motion = bool(force_motion)
-    app.setProperty('xphosAnimationsEnabled', manager.user_enabled)
+    manager.refresh_policy()
     return manager
 
 
 def set_animations_enabled(app, enabled):
     install_glass(app).set_enabled(enabled)
+
+
+def bind_motion_menu(menu, action, app, settings, on_preference=None):
+    """Show effective accessibility policy without erasing the user's choice."""
+    action.setCheckable(True)
+    system_action = menu.addAction('打开 Windows 动画设置…')
+    system_action.triggered.connect(
+        lambda: QDesktopServices.openUrl(QUrl('ms-settings:easeofaccess-visualeffects')))
+
+    def refresh():
+        if not isValid(action) or not isValid(system_action):
+            return
+        manager = getattr(app, '_xphos_glass_manager', None)
+        reduced = manager.reduced_motion() if manager else system_reduced_motion()
+        preference = manager.user_enabled if manager else _read_setting(settings)
+        blocker = QSignalBlocker(action)
+        action.setText('界面动效（系统已关闭）' if reduced else '界面动效')
+        action.setChecked(preference and not reduced)
+        action.setEnabled(not reduced)
+        action.setToolTip('Windows 已减少动画；开启系统动画后可使用此开关。' if reduced else '控制按钮、切换、弹窗、翻页与盖章动效')
+        del blocker
+        system_action.setVisible(reduced and os.name == 'nt')
+
+    def toggle(enabled):
+        _write_setting(settings, enabled)
+        manager = install_glass(app)
+        manager.set_enabled(enabled)
+        if on_preference:
+            on_preference(bool(enabled))
+        refresh()
+
+    def opening():
+        manager = getattr(app, '_xphos_glass_manager', None)
+        if manager:
+            manager.refresh_policy()
+        refresh()
+
+    action.toggled.connect(toggle)
+    menu.aboutToShow.connect(opening)
+    manager = getattr(app, '_xphos_glass_manager', None)
+    if manager:
+        manager.motion_changed.connect(refresh)
+    refresh()
+    return system_action
 
 
 class _ContentOverlay(QWidget):
@@ -440,6 +508,16 @@ class _ContentOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
+    def finish(self):
+        if hasattr(self, 'animation'):
+            self.animation.stop()
+        self.setGraphicsEffect(None)
+        widget = self.parentWidget()
+        if widget is not None and getattr(widget, '_glass_content_overlay', None) is self:
+            widget._glass_content_overlay = None
+        self.hide()
+        self.deleteLater()
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.drawPixmap(self.rect(), self.snapshot)
@@ -450,8 +528,7 @@ def animate_content(widget, change, duration=CONTENT_MS):
     """Capture once, change now, then reveal the new contents for 250 ms."""
     previous = getattr(widget, '_glass_content_overlay', None)
     if previous is not None and isValid(previous):
-        previous.hide()
-        previous.deleteLater()
+        previous.finish()
     if not animations_enabled(widget) or not widget.isVisible():
         change()
         return None
@@ -469,11 +546,7 @@ def animate_content(widget, change, duration=CONTENT_MS):
     overlay.animation = animation
     def finished():
         if isValid(overlay):
-            overlay.setGraphicsEffect(None)
-            overlay.hide()
-            overlay.deleteLater()
-        if isValid(widget) and getattr(widget, '_glass_content_overlay', None) is overlay:
-            widget._glass_content_overlay = None
+            overlay.finish()
     animation.finished.connect(finished)
     overlay.show()
     overlay.raise_()
