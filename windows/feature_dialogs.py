@@ -425,10 +425,14 @@ class CheckInDialog(GlassDialog):
         for role,value in ((QPalette.ColorRole.Text,tokens['text']),(QPalette.ColorRole.WindowText,tokens['text']),
                            (QPalette.ColorRole.Highlight,tokens['glow']),(QPalette.ColorRole.HighlightedText,'#ffffff')):
             palette.setColor(role,QColor(value))
-        self.calendar.setStyleSheet('QCalendarWidget QAbstractItemView {'
+        header=surface_qcolor(self,tokens['card'],'card')
+        # Qt applies each weekday's brush to every ordinary date. Match the
+        # viewport to that brush so transparent stamps reveal the same surface.
+        # With custom wallpaper, let the shared translucent viewport show through.
+        background='background:'+header.name()+';' if header.alpha()==255 else ''
+        self.calendar.setStyleSheet('QCalendarWidget QAbstractItemView {'+background+
             'selection-background-color:transparent;selection-color:'+tokens['text']+';outline:0;}')
         self.calendar.setPalette(palette)
-        header=surface_qcolor(self,tokens['card'],'card')
         if header.alpha()<255:
             header.setAlpha(0)
         for day in (Qt.DayOfWeek.Monday,Qt.DayOfWeek.Tuesday,Qt.DayOfWeek.Wednesday,Qt.DayOfWeek.Thursday,Qt.DayOfWeek.Friday,Qt.DayOfWeek.Saturday,Qt.DayOfWeek.Sunday):

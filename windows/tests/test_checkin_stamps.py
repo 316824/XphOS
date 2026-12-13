@@ -143,6 +143,44 @@ class CheckInStampTests(unittest.TestCase):
         self.assertEqual(selected,unselected)
         self.assertEqual(calendar.dateTextFormat(day).background().style(),Qt.BrushStyle.NoBrush)
 
+    def test_app_calendar_background_matches_adjacent_dates_before_and_after_stamping(self):
+        from PySide6.QtCore import QSettings
+        from download_pawchive_images import App
+        settings=QSettings(str(Path(self.temp.name)/'desktop.ini'),QSettings.Format.IniFormat)
+        window=App(settings=settings)
+        try:
+            for dark in (True,False):
+                window.apply_theme(dark)
+                dialog=CheckInDialog(window,self.state)
+                dialog.show()
+                calendar=dialog.calendar
+                day=QDate(2026,12,12)
+                calendar.setSelectedDate(day)
+                self.app.processEvents()
+                view=calendar.findChild(QTableView,'qt_calendar_calendarview')
+                index=view.currentIndex()
+                rect=view.visualRect(index)
+                neighbor=view.visualRect(index.siblingAtColumn(index.column()-1))
+                self.assertFalse(rect.isEmpty() or neighbor.isEmpty())
+                def corners(cell):
+                    image=view.viewport().grab(cell).toImage()
+                    return [image.pixelColor(x,y).name() for x in (3,image.width()-4)
+                            for y in (3,image.height()-4)]
+                expected=corners(neighbor)
+                with self.subTest(dark=dark):
+                    self.assertEqual(corners(rect),expected)
+                    calendar.set_stamps({day.toString('yyyy-MM-dd'):STAMPS[0]})
+                    self.app.processEvents()
+                    self.assertEqual(corners(rect),expected)
+                    calendar.setSelectedDate(day.addDays(-1))
+                    self.app.processEvents()
+                    self.assertEqual(corners(rect),expected)
+                dialog.close()
+                dialog.deleteLater()
+        finally:
+            window.close()
+            window.deleteLater()
+
     def test_disabling_motion_during_stamp_finishes_both_visuals(self):
         from glass_ui import install_glass
         manager=install_glass(self.app,force_motion=True)
