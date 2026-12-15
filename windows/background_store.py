@@ -9,12 +9,15 @@ switches predictable even when the source image is very large.
 from __future__ import annotations
 
 from collections import OrderedDict
+from contextlib import suppress
 import json
 import math
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import threading
+import time
 import weakref
 
 
@@ -44,6 +47,19 @@ MAX_OVERLAY = 85
 
 class BackgroundError(ValueError):
     """A user-facing background configuration or image validation error."""
+
+
+def _replace(source, destination):
+    """Allow a brief Windows sharing violation without stalling the UI."""
+    for delay in (0.008, 0.016):
+        try:
+            os.replace(source, destination)
+            return
+        except PermissionError as error:
+            if getattr(error, 'winerror', None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
+    os.replace(source, destination)
 
 
 def _finite_number(value, default=0.0):
@@ -187,8 +203,10 @@ class BackgroundStore:
                 }
         return {'version': 1, 'mode': mode, 'pages': pages}
 
-    def _write(self):
-        payload = json.dumps(self._data, ensure_ascii=False, indent=2, sort_keys=True)
+    def _write(self, **changes):
+        """Commit a new snapshot before publishing it to the active windows."""
+        candidate = {**self._data, **changes}
+        payload = json.dumps(candidate, ensure_ascii=False, indent=2, sort_keys=True)
         if len(payload.encode('utf-8')) > 512 * 1024:
             raise BackgroundError('Background settings are unexpectedly large.')
         temporary = None
@@ -200,10 +218,12 @@ class BackgroundStore:
                 stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temporary, self.json_path)
+            _replace(temporary, self.json_path)
+            self._data = candidate
         finally:
             if temporary is not None:
-                temporary.unlink(missing_ok=True)
+                with suppress(OSError):
+                    temporary.unlink(missing_ok=True)
 
     def mode(self):
         with self._lock:
@@ -214,8 +234,8 @@ class BackgroundStore:
         if mode not in BACKGROUND_MODES:
             raise BackgroundError('Unknown background mode.')
         with self._lock:
-            self._data['mode'] = mode
-            self._write()
+            if mode != self._data['mode']:
+                self._write(mode=mode)
         return mode
 
     def page_config(self, page):
@@ -236,13 +256,13 @@ class BackgroundStore:
         page = normalize_page(page)
         with self._lock:
             config = self._data['pages'].get(page)
-            if config is None:
-                return normalize_overlay(value)
-            config['overlay'] = normalize_overlay(value)
-            self._write()
-            return config['overlay']
+            value = normalize_overlay(value)
+            if config is not None and config['overlay'] != value:
+                self._write(pages={**self._data['pages'], page: {**config, 'overlay': value}})
+            return value
 
-    def save_page(self, page, *, source, crop, preview_bytes, source_size, preview_size, aspect):
+    def save_page(self, page, *, source, crop, preview_bytes, source_size, preview_size, aspect,
+                  activate=False):
         """Atomically save a bounded JPEG/PNG/WebP preview and its metadata."""
         page = normalize_page(page)
         source, source_bytes = validate_source_path(source)
@@ -265,21 +285,8 @@ class BackgroundStore:
             raise BackgroundError('The preview dimensions exceed the safe limit.')
         preview_path = self.root / f'{page}.jpg'
         self._check_root()
-        temporary = None
-        try:
-            with tempfile.NamedTemporaryFile('wb', dir=self.root, prefix=f'.{page}-', suffix='.tmp', delete=False) as stream:
-                temporary = Path(stream.name)
-                stream.write(preview_bytes)
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.replace(temporary, preview_path)
-        except OSError as error:
-            raise BackgroundError('The preview could not be saved.') from error
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
         with self._lock:
-            self._data['pages'][page] = {
+            config = {
                 'source': str(source),
                 'source_bytes': source_bytes,
                 'preview': str(preview_path.relative_to(self.data_dir)),
@@ -289,21 +296,63 @@ class BackgroundStore:
                 'aspect': max(0.0001, _finite_number(aspect, preview_width / preview_height)),
                 'overlay': normalize_overlay(self._data['pages'].get(page, {}).get('overlay', DEFAULT_OVERLAY)),
             }
+            self._commit_preview(page, preview_path, preview_bytes, config, activate)
             self._cache.pop(page, None)
-            self._write()
-        return self.page_config(page)
+            return dict(config)
+
+    def _commit_preview(self, page, preview_path, preview_bytes, config, activate):
+        # Only this bounded thumbnail is backed up. Keep the original usable
+        # if replacing backgrounds.json fails after a successful image write.
+        temporary = backup = None
+        try:
+            with tempfile.NamedTemporaryFile('wb', dir=self.root, prefix=f'.{page}-', suffix='.tmp', delete=False) as stream:
+                temporary = Path(stream.name)
+                stream.write(preview_bytes)
+                stream.flush()
+                os.fsync(stream.fileno())
+            if preview_path.exists():
+                if (_safe_relative_preview(self.data_dir, config['preview'], page) is None
+                        or preview_path.stat().st_size > MAX_PREVIEW_BYTES):
+                    raise BackgroundError('The preview image is invalid.')
+                with tempfile.NamedTemporaryFile(dir=self.root, prefix=f'.{page}-',
+                                                 suffix='.tmp', delete=False) as stream:
+                    backup = Path(stream.name)
+                    with preview_path.open('rb') as previous:
+                        shutil.copyfileobj(previous, stream)
+            _replace(temporary, preview_path)
+            try:
+                self._write(pages={**self._data['pages'], page: config},
+                            mode='custom' if activate else self._data['mode'])
+            except (OSError, ValueError):
+                if backup is not None:
+                    previous_path, backup = backup, None
+                    _replace(previous_path, preview_path)
+                else:
+                    preview_path.unlink(missing_ok=True)
+                raise
+        except OSError as error:
+            raise BackgroundError('The preview could not be saved.') from error
+        finally:
+            for path in (temporary, backup):
+                if path is not None:
+                    with suppress(OSError):
+                        path.unlink(missing_ok=True)
 
     def remove_page(self, page):
         page = normalize_page(page)
         with self._lock:
-            old = self._data['pages'].pop(page, None)
+            pages = dict(self._data['pages'])
+            old = pages.pop(page, None)
+            if not old:
+                return False
+            self._write(pages=pages, mode=self._data['mode'] if pages else 'default')
             self._cache.pop(page, None)
-            if old:
-                preview = _safe_relative_preview(self.data_dir, old.get('preview'), page)
-                if preview is not None:
+            preview = _safe_relative_preview(self.data_dir, old.get('preview'), page)
+            if preview is not None:
+                # A busy orphan can be collected by cleanup_unused later.
+                with suppress(OSError):
                     preview.unlink(missing_ok=True)
-            self._write()
-            return bool(old)
+            return True
 
     def preview_path(self, page):
         config = self.page_config(page)
@@ -384,12 +433,7 @@ class BackgroundStore:
                     valid_pages[page] = config
                     referenced.add(preview.resolve())
             if valid_pages != original_pages:
-                self._data['pages'] = valid_pages
-                try:
-                    self._write()
-                except Exception:
-                    self._data['pages'] = original_pages
-                    raise
+                self._write(pages=valid_pages)
             for page in removed_pages:
                 self._cache.pop(page, None)
             for preview in configured_previews:

@@ -7,13 +7,13 @@ from PySide6.QtCore import (QByteArray, QEvent, QMimeData, QPoint, QRect, QRectF
     Qt, QSignalBlocker, Signal, QTimer)
 from PySide6.QtGui import (QColor, QDrag, QIcon, QImageReader, QKeySequence, QPainter, QPainterPath,
     QPixmap, QShortcut)
-from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
     QLineEdit, QMenu, QComboBox, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox,
     QTextEdit, QVBoxLayout, QWidget, QBoxLayout, QApplication, QAbstractButton,
     QRubberBand)
 
 from desktop_visuals import CardHeading, StageRail, icon
-from control_effects import DARK_GLOW, LIGHT_GLOW
+from control_effects import DARK_GLOW, LIGHT_GLOW, IndicatorCheckBox
 from ui_i18n import t
 
 
@@ -333,7 +333,7 @@ class QueueItemWidget(QFrame):
         cover_column=QVBoxLayout()
         cover_column.setContentsMargins(0,0,0,0);cover_column.setSpacing(2)
         cover_column.addWidget(self.thumbnail,0,Qt.AlignmentFlag.AlignHCenter)
-        self.selection_check=(checkbox_class or QCheckBox)('')
+        self.selection_check=(checkbox_class or IndicatorCheckBox)('')
         self.selection_check.setObjectName('queueSelectionCheck')
         self.selection_check.setFixedSize(28,24)
         self.selection_check.hide()
@@ -960,6 +960,43 @@ def text_label(text='', name=''):
     return widget
 
 
+class RewardBadge(QLabel):
+    """Give the localized level and badge their measured width, including ink overhang."""
+    def __init__(self):
+        super().__init__()
+        self.setObjectName('rewardBadge')
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.setMargin(2)
+
+    def setText(self, text):
+        self.setAccessibleName(text)
+        self.setVisible(bool(text))
+        caption = text.removeprefix('✦ ')
+        if self.fontMetrics().horizontalAdvance(caption) > 112:
+            caption = caption.replace(' · ', '\n', 1)
+        super().setText(caption)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        # Some Windows CJK fallback fonts have only a partial or missing ✦.
+        # Keep the sparkle in the left padding, independent of font metrics.
+        star = QPainterPath()
+        star.moveTo(0, -5)
+        star.quadTo(1, -1, 5, 0)
+        star.quadTo(1, 1, 0, 5)
+        star.quadTo(-1, 1, -5, 0)
+        star.quadTo(-1, -1, 0, -5)
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.translate(14, self.height()/2)
+            painter.fillPath(star, self.palette().color(self.foregroundRole()))
+        finally:
+            painter.end()
+
+
 def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
                     RainbowProgress, RainbowCredit, languages, icon_path):
     # Keep the two primary panels in one box layout so they can be switched
@@ -968,21 +1005,25 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     root = QVBoxLayout(w)
     root.setContentsMargins(30, 24, 30, 18)
     root.setSpacing(20)
-    header = QHBoxLayout()
-    header.setSpacing(14)
+    w.header_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+    w.header_layout.setSpacing(10)
+    identity = QHBoxLayout()
+    identity.setSpacing(10)
+    w.header_layout.addLayout(identity,1)
     w.logo=RoundedLogo(icon_path)
-    header.addWidget(w.logo)
+    identity.addWidget(w.logo)
+    brand = QVBoxLayout()
+    brand.setSpacing(0)
     w.heading = text_label('XphOS', 'brand')
-    w.heading.setText('XphOS')
-    header.addWidget(w.heading,1)
+    brand.addWidget(w.heading)
     w.edition = text_label('DESKTOP  /  1.6 PREVIEW', 'edition')
-    header.addWidget(w.edition)
-    w.reward_badge = text_label('', 'rewardBadge')
-    w.reward_badge.setMinimumWidth(120)
-    w.reward_badge.setMaximumWidth(180)
-    w.reward_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    w.reward_badge.setToolTip('')
-    header.addWidget(w.reward_badge)
+    brand.addWidget(w.edition)
+    identity.addLayout(brand,1)
+    w.reward_badge = RewardBadge()
+    identity.addWidget(w.reward_badge)
+    header = QHBoxLayout()
+    header.setSpacing(8)
+    w.header_layout.addLayout(header)
     w.artist_cards_button = ArtistArchiveButton()
     w.artist_cards_button.clicked.connect(lambda: getattr(w, 'show_artist_cards', lambda: None)())
     header.addWidget(w.artist_cards_button)
@@ -1030,7 +1071,7 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     background_row=QHBoxLayout(w.background_controls)
     background_row.setContentsMargins(0,0,0,0)
     background_row.setSpacing(6)
-    w.background_mode_switch=QCheckBox()
+    w.background_mode_switch=IndicatorCheckBox()
     w.background_mode_switch.setObjectName('backgroundModeSwitch')
     w.background_mode_switch.setFixedSize(36,24)
     w.background_mode_switch.setToolTip('切换自定义背景 / 签到主题')
@@ -1062,7 +1103,7 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     w.language.setMinimumHeight(40)
     w.language.currentTextChanged.connect(w.set_lang)
     header.addWidget(w.language)
-    root.addLayout(header)
+    root.addLayout(w.header_layout)
 
     w.stage_rail = StageRail()
     root.addWidget(w.stage_rail)
@@ -1475,6 +1516,10 @@ def set_layout_mode(w, portrait):
     """
     portrait = bool(portrait)
     w.portrait_mode = portrait
+    # In portrait mode the badge shares a row with the title, keeping the
+    # toolbar reachable without squeezing either end of the badge text.
+    w.header_layout.setDirection(QBoxLayout.Direction.TopToBottom if portrait
+                                 else QBoxLayout.Direction.LeftToRight)
     layout = getattr(w, 'content_layout', None)
     if layout is not None:
         layout.setDirection(QBoxLayout.Direction.TopToBottom if portrait
@@ -1570,7 +1615,7 @@ def apply_style(w, dark, skin='default'):
         QLabel#small {{color:{p['muted']};font-size:12px;}}
         QLabel#eyebrow {{color:{p['small']};font-size:10px;font-weight:600;letter-spacing:1px;}}
         QLabel#edition,QLabel#footerHint {{color:{p['small']};font-size:10px;letter-spacing:1px;}}
-        QLabel#rewardBadge {{color:{p['accent']};background:{p['hover']};border:1px solid {p['line']};border-radius:10px;padding:6px 10px;font-size:11px;font-weight:600;}}
+        QLabel#rewardBadge {{color:{p['accent']};background:{p['hover']};border:1px solid {p['line']};border-radius:10px;padding:4px 10px 4px 22px;font-size:12px;font-weight:600;}}
         QLabel#sectionLabel {{font-size:14px;font-weight:600;}}
         QLabel#optionLabel {{color:{p['muted']};font-size:13px;}}
         QLabel#progressNumber {{font-size:56px;font-weight:600;letter-spacing:-2px;}}

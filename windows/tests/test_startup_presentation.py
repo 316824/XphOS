@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -13,6 +14,23 @@ from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import QApplication,QWidget
 from window_chrome import install_window_chrome
 from startup_presentation import center_startup_window,prepare_startup_window
+
+
+class FaultLogTests(unittest.TestCase):
+    def test_native_trace_is_local_bounded_and_optional(self):
+        from desktop_entry import _enable_fault_log
+        with tempfile.TemporaryDirectory() as temp, patch('desktop_entry.faulthandler') as handler:
+            directory = Path(temp)
+            handler.is_enabled.return_value = True
+            self.assertIsNone(_enable_fault_log(directory))
+            handler.is_enabled.return_value = False
+            self.assertIsNone(_enable_fault_log(directory / 'missing'))
+            log = directory / 'native-crash.log'
+            log.write_bytes(b'x' * (512 * 1024))
+            with _enable_fault_log(directory) as stream:
+                handler.enable.assert_called_once_with(file=stream, all_threads=True)
+                self.assertEqual(log.stat().st_size, 0)
+                self.assertEqual((directory / 'native-crash.previous.log').stat().st_size, 512 * 1024)
 
 
 class StartupPresentationTests(unittest.TestCase):

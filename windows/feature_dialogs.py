@@ -8,7 +8,7 @@ from glass_ui import GlassDialog
 from PySide6.QtWidgets import (QApplication, QCalendarWidget, QCheckBox, QComboBox,
     QDateTimeEdit, QDialog, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QPushButton, QSpinBox, QTextEdit,
-    QTabWidget, QToolButton, QVBoxLayout, QWidget)
+    QTabWidget, QToolButton, QVBoxLayout, QWidget, QScrollArea)
 
 from background_ui import install_background_host
 from background_surfaces import surface_palette, surface_qcolor
@@ -248,14 +248,35 @@ class ActivationDialog(GlassDialog):
         self.error.clear(); self.token.setReadOnly(False); self.update_limit()
 
 
+def _scrollable_form(dialog, width, height, margin_x, margin_y, spacing):
+    """Keep footer actions outside the scrolling content on short screens."""
+    available = dialog.screen().availableGeometry()
+    dialog.resize(min(width, available.width() - 32), min(height, available.height() - 32))
+    outer = QVBoxLayout(dialog)
+    outer.setContentsMargins(margin_x, margin_y, margin_x, margin_y)
+    outer.setSpacing(spacing)
+    scroll = QScrollArea(dialog)
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+    scroll.verticalScrollBar().setStyleSheet('QScrollBar:vertical {width:16px;margin:4px 0 4px 7px;}')
+    body = QWidget()
+    layout = QVBoxLayout(body)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(spacing)
+    scroll.setWidget(body)
+    body.setAutoFillBackground(False)
+    outer.addWidget(scroll, 1)
+    return outer, scroll, layout
+
+
 class ScheduleDialog(GlassDialog):
     def __init__(self,parent,runtime):
         super().__init__(parent)
         self.runtime=runtime; self.lang=parent.lang
         install_background_host(self,getattr(parent,'background_store',None),'schedules')
-        self.setWindowTitle(tr(self.lang,'schedules')); self.resize(760,700)
-        self.setMinimumSize(620,550)
-        layout=QVBoxLayout(self); layout.setContentsMargins(26,24,26,24); layout.setSpacing(14)
+        self.setWindowTitle(tr(self.lang,'schedules'))
+        outer, self.contents_scroll, layout = _scrollable_form(self, 760, 830, 26, 24, 14)
+        self.setMinimumSize(min(620, self.width()), min(550, self.height()))
         heading=label(tr(self.lang,'schedules')); heading.setStyleSheet('font-size:22px;font-weight:600')
         layout.addWidget(heading); layout.addWidget(label(tr(self.lang,'schedule_intro'),True))
         layout.addWidget(label(tr(self.lang,'schedule_rules'),True))
@@ -286,7 +307,7 @@ class ScheduleDialog(GlassDialog):
         self.items=QListWidget(); self.items.setMinimumHeight(120); layout.addWidget(self.items,1)
         buttons=QHBoxLayout(); remove=QPushButton(tr(self.lang,'remove')); remove.clicked.connect(self.remove_selected)
         close=QPushButton(tr(self.lang,'ok')); close.clicked.connect(self.accept)
-        buttons.addWidget(remove); buttons.addStretch(1); buttons.addWidget(close); layout.addLayout(buttons)
+        buttons.addWidget(remove); buttons.addStretch(1); buttons.addWidget(close); outer.addLayout(buttons)
         self.refresh()
 
     def browse(self):
@@ -374,8 +395,8 @@ class CheckInDialog(GlassDialog):
         super().__init__(parent)
         self.parent_window=parent; self.store=store; self.lang=parent.lang
         install_background_host(self,getattr(parent,'background_store',None),'calendar')
-        self.setWindowTitle(tr(self.lang,'calendar')); self.resize(640,700)
-        layout=QVBoxLayout(self); layout.setContentsMargins(32,28,32,28); layout.setSpacing(16)
+        self.setWindowTitle(tr(self.lang,'calendar'))
+        outer, self.contents_scroll, layout = _scrollable_form(self, 640, 700, 32, 28, 16)
         heading={'简体中文':'每日印记','繁體中文':'每日印記','English':'A daily keepsake','日本語':'毎日のしるし'}
         title=label(heading.get(self.lang,heading['简体中文'])); title.setStyleSheet('font-size:23px;font-weight:500;letter-spacing:1px')
         layout.addWidget(title); layout.addWidget(label(tr(self.lang,'calendar_intro'),True))
@@ -410,6 +431,9 @@ class CheckInDialog(GlassDialog):
         def reveal_rewards(opened):
             self.reward_section.setVisible(opened)
             self.rewards_toggle.setArrowType(Qt.ArrowType.DownArrow if opened else Qt.ArrowType.RightArrow)
+            # Wait for the scroll area's new range. Using the dialog as the
+            # timer context cancels the callback if it closes immediately.
+            QTimer.singleShot(0,self,self._scroll_to_section)
         self.rewards_toggle.toggled.connect(reveal_rewards)
         self.popular_button=QPushButton('今日画师推荐' if self.lang=='简体中文' else "Today's creator picks")
         self.popular_button.clicked.connect(self.show_popular_recommendations); reward_layout.addWidget(self.popular_button)
@@ -435,8 +459,13 @@ class CheckInDialog(GlassDialog):
         reward_layout.addWidget(label(tr(self.lang,'calendar_locked'),True))
         layout.addWidget(self.reward_section)
         self.reward_section.hide()
-        close=QPushButton(tr(self.lang,'ok')); close.clicked.connect(self.accept); layout.addWidget(close)
+        close=QPushButton(tr(self.lang,'ok')); close.clicked.connect(self.accept); outer.addWidget(close)
         self.refresh()
+
+    def _scroll_to_section(self):
+        bar=self.contents_scroll.verticalScrollBar()
+        # Also keep the collapse action on screen on short displays.
+        bar.setValue(self.rewards_toggle.y() if self.rewards_toggle.isChecked() else bar.minimum())
 
     def _apply_calendar_surfaces(self, tokens):
         palette=self.calendar.palette()
@@ -570,9 +599,11 @@ class CheckInDialog(GlassDialog):
         self.paint_month(self.calendar.yearShown(),self.calendar.monthShown())
 
     def _fill_reward_list(self, widget, definitions, profile, prefix):
+        from desktop_visuals import icon
         from feature_text import reward_tr
         widget.clear()
         unlocked=set(profile[prefix])
+        check=icon('check', self.parent_window.palette_tokens['accent'], 14)
         key_prefix={'badges':'badge_','gallery':'gallery_','achievements':'achievement_'}[prefix]
         for identifier, metric, threshold in definitions:
             is_unlocked=identifier in unlocked
@@ -580,7 +611,9 @@ class CheckInDialog(GlassDialog):
             status=reward_tr(self.lang,'unlocked' if is_unlocked else 'locked')
             current=int(profile.get(metric,0))
             detail='' if is_unlocked else f' · {current}/{threshold}'
-            item=QListWidgetItem(('✓ ' if is_unlocked else '🔒 ')+name+' · '+status+detail)
+            item=QListWidgetItem(('' if is_unlocked else '🔒 ')+name+' · '+status+detail)
+            if is_unlocked:
+                item.setIcon(check)
             item.setToolTip(name)
             widget.addItem(item)
 

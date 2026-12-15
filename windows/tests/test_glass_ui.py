@@ -8,10 +8,11 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEasingCurve, QEvent, QSettings, QTimer
+from PySide6.QtCore import QAbstractAnimation, QCoreApplication, QEasingCurve, QEvent, QPoint, QSettings, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QGraphicsDropShadowEffect, QLabel,
-    QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget)
+    QMenu, QMessageBox, QPushButton, QVBoxLayout, QWidget, QCheckBox, QComboBox,
+    QDateTimeEdit, QLineEdit, QSlider, QSpinBox, QToolButton)
 import glass_ui as glass
 from download_pawchive_images import GlowButton, GlowCheckBox, SoftComboBox, ThemeSwitch
 
@@ -193,6 +194,73 @@ class GlassMotionTests(unittest.TestCase):
         self.assertEqual(clicks, [True])
         self.assertTrue(button._glass_feedback.testAttribute(glass.Qt.WidgetAttribute.WA_TransparentForMouseEvents))
         self.assertIsNone(button.graphicsEffect())
+
+    def test_form_fields_and_nested_editors_never_get_a_second_frame(self):
+        window = QWidget()
+        self.windows.append(window)
+        layout = QVBoxLayout(window)
+        widgets = [QCheckBox('Label'), QComboBox(), QDateTimeEdit(), QLineEdit(),
+                   QSlider(), QSpinBox(), QToolButton(), ThemeSwitch(lambda *_: None)]
+        widgets[1].setEditable(True)
+        for widget in widgets:
+            layout.addWidget(widget)
+        window.show()
+        self.app.processEvents()
+        for widget in widgets + window.findChildren(QLineEdit):
+            widget.setFocus()
+            QTest.mouseMove(widget, widget.rect().center())
+            self.app.processEvents()
+        self.assertEqual(window.findChildren(glass._FeedbackOverlay), [])
+
+    def test_hover_leaves_no_residue_or_old_geometry_after_diary_label_change(self):
+        window = QWidget()
+        self.windows.append(window)
+        window.setStyleSheet(glass.glass_stylesheet(True))
+        window.resize(350, 100)
+        button = QPushButton('跳到最新', window)
+        button.setGeometry(10, 10, 90, 35)
+        window.show()
+        button.setFocus()
+        QTest.mouseMove(window, QPoint(320, 80))
+        QTest.qWait(180)
+        original = button.grab().toImage()
+        for _ in range(3):
+            QTest.mouseMove(button, QPoint(5, 15))
+            QTest.mouseMove(button, QPoint(80, 15))
+            QTest.qWait(30)
+            QTest.mouseMove(window, QPoint(320, 80))
+        QTest.qWait(200)
+        overlay = button._glass_feedback
+        self.assertFalse(overlay.isVisible())
+        self.assertEqual(button.grab().toImage(), original)
+        QTest.mouseClick(button, glass.Qt.MouseButton.LeftButton)
+        button.setText('看完了！开始更新吧～')
+        button.resize(210, 35)
+        self.assertFalse(overlay.isVisible())
+        QTest.mouseMove(button, QPoint(165, 15))
+        self.app.processEvents()
+        self.assertEqual(overlay.geometry(), button.rect())
+        button.setDisabled(True)
+        self.assertFalse(overlay.isVisible())
+        self.assertEqual(overlay.animation.state(), QAbstractAnimation.State.Stopped)
+
+    def test_rapid_navigation_does_not_stack_graphics_effects_or_stale_snapshots(self):
+        dialog = self.dialog()
+        label = dialog.findChild(QLabel)
+        dialog.show()
+        self.assertIsNone(glass.animate_content(label, lambda: label.setText('Opening')))
+        QTest.qWait(glass.OPEN_MS + 80)
+        for number in range(5):
+            glass.animate_content(label, lambda: label.setText(str(number)))
+            current = label._glass_content_overlay
+            self.assertIsNone(current.graphicsEffect())
+            visible = [child for child in label.findChildren(glass._ContentOverlay) if child.isVisible()]
+            self.assertEqual(visible, [current])
+        dialog.reject()
+        self.manager.set_enabled(False)
+        self.assertFalse(dialog.isVisible())
+        self.assertIsNone(label._glass_content_overlay)
+        self.assertEqual(label.text(), '4')
 
     def legacy_controls(self):
         window = QWidget()

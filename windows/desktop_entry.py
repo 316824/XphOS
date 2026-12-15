@@ -1,5 +1,6 @@
 """Production entry point. Test-only window construction never touches user state."""
 import argparse
+import faulthandler
 from collections import deque
 from pathlib import Path
 import sys
@@ -23,6 +24,24 @@ def _set_windows_app_user_model_id():
     configure_windows_identity()
 
 
+def _enable_fault_log(directory):
+    """Keep native crash stacks on this machine. No request bodies or locals."""
+    if faulthandler.is_enabled():
+        return None
+    stream = None
+    try:
+        path = directory / 'native-crash.log'
+        if path.exists() and path.stat().st_size >= 512 * 1024:
+            path.replace(directory / 'native-crash.previous.log')
+        stream = path.open('ab')
+        faulthandler.enable(file=stream, all_threads=True)
+        return stream
+    except (OSError, RuntimeError, ValueError):
+        if stream is not None:
+            stream.close()
+        return None
+
+
 def run(window_class,argv=None):
     parser=argparse.ArgumentParser(description='XphOS for Windows')
     parser.add_argument('--scheduled',type=lambda value:str(uuid.UUID(value)))
@@ -40,6 +59,7 @@ def run(window_class,argv=None):
     icon_path=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))/'1.ico'
     app.setWindowIcon(rounded_icon(icon_path))
     store=None; instance=None; runtime=None; window=None; language='简体中文'
+    fault_log = None
     try:
         store=AppState(); language=store.get_setting('language','简体中文')
         from glass_ui import install_glass
@@ -56,6 +76,8 @@ def run(window_class,argv=None):
             sent=instance.forward({'command':'scheduled','id':args.scheduled} if args.scheduled else {'command':'show'})
             if not sent and not args.scheduled:QMessageBox.information(None,'XphOS',tr(language,'starting'))
             return 0 if sent else 1
+        if getattr(sys, 'frozen', False):
+            fault_log = _enable_fault_log(store.data_dir)
         register_notification_icon(store.data_dir, icon_path)
         pending=deque(maxlen=16)
         instance.message.connect(pending.append)
@@ -99,3 +121,6 @@ def run(window_class,argv=None):
         else:
             if instance:instance.close()
             if store:store.close()
+        if fault_log is not None:
+            faulthandler.disable()
+            fault_log.close()

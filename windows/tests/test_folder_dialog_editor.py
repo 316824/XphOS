@@ -9,10 +9,12 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QCoreApplication,QEvent,QSettings,Qt
+from PySide6.QtCore import QCoreApplication,QEvent,QSettings,Qt,QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (QApplication,QFileDialog,QLineEdit,QTreeView,QListView,
-                               QStyle,QStyleOptionFrame)
+                               QStyle,QStyleOptionFrame,QDialogButtonBox,QToolButton)
+import glass_ui as glass
+from feature_dialogs import ScheduleDialog
 from app_state import AppState
 from desktop_runtime import DesktopRuntime
 from download_journal import DownloadJournal
@@ -90,6 +92,100 @@ class FolderDialogEditorTests(unittest.TestCase):
         for mode in (QFileDialog.ViewMode.Detail,QFileDialog.ViewMode.List):
             for dark in (True,False):
                 with self.subTest(mode=mode.name,dark=dark):self._edit_folder(mode,dark)
+
+    def _click_folder_picker(self, open_picker, folder):
+        # Exercise the real nested Qt loop. A mocked getExistingDirectory
+        # misses a second close/reject that can erase an accepted result.
+        results, errors = [], []
+        def choose():
+            dialog = self.qt.activeModalWidget()
+            try:
+                self.assertIsInstance(dialog, QFileDialog)
+                dialog.finished.connect(results.append)
+                self.assertFalse(hasattr(dialog, '_glass_motion'))
+                box = dialog.findChild(QDialogButtonBox)
+                if folder is None:
+                    box.button(QDialogButtonBox.StandardButton.Cancel).click()
+                    return
+                view = (dialog.findChild(QListView, 'listView')
+                        if dialog.viewMode() == QFileDialog.ViewMode.List
+                        else dialog.findChild(QTreeView, 'treeView'))
+                self.assertTrue(view.isVisible())
+                model = view.model()
+                self.assertTrue(self.wait_for(lambda: model.index(str(folder)).isValid()))
+                index = model.index(str(folder))
+                view.scrollTo(index)
+                self.assertTrue(self.wait_for(lambda: view.visualRect(index).height() > 0))
+                QTest.mouseClick(view.viewport(), Qt.MouseButton.LeftButton,
+                                 pos=view.visualRect(index).center())
+                button = box.button(QDialogButtonBox.StandardButton.Open)
+                for control in [dialog.findChild(QLineEdit, 'fileNameEdit'), button,
+                                *dialog.findChildren(QToolButton)]:
+                    if control.isVisible():
+                        QTest.mouseMove(control, control.rect().center())
+                self.assertFalse(dialog.findChildren(glass._FeedbackOverlay))
+                self.assertEqual(Path(dialog.selectedFiles()[0]), folder)
+                self.assertTrue(button.isEnabled())
+                QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+            except Exception as error:
+                errors.append(error)
+                if dialog is not None:
+                    dialog.reject()
+
+        timer = QTimer()
+        timer.setSingleShot(True)
+        timer.timeout.connect(lambda: self.qt.activeModalWidget().reject())
+        timer.start(5000)
+        QTimer.singleShot(50, choose)
+        try:
+            open_picker()
+        finally:
+            timer.stop()
+        if errors:
+            raise errors[0]
+        self.assertEqual(results, [int(folder is not None)])
+
+    @patch.object(glass, 'system_reduced_motion', return_value=False)
+    def test_motion_keeps_folder_for_download_and_schedule_and_respects_cancel(self, _policy):
+        previous = getattr(self.qt, '_xphos_glass_manager', None)
+        if previous:
+            self.qt.removeEventFilter(previous)
+            del self.qt._xphos_glass_manager
+        manager = glass.install_glass(self.qt, force_motion=True)
+        try:
+            self.window.settings.setValue('last_download_path', str(self.root))
+            self.window.show()
+            chosen = self.root / '下载 目标'
+            chosen.mkdir()
+            self.window.default_path_check.setChecked(True)
+            self._click_folder_picker(self.window.browse.click, chosen)
+            self.assertEqual(Path(self.window.path.text()), chosen)
+            self.assertEqual(Path(self.window.settings.value('default_save_path')), chosen)
+            self._click_folder_picker(self.window.browse.click, None)
+            self.assertEqual(Path(self.window.path.text()), chosen)
+            self.window.artist_folder_check.setChecked(False)
+            ready = []
+            self.assertTrue(self.window._prepare_download_destination(
+                'https://pawchive.pw/fanbox/user/1', ready.append))
+            self.assertTrue(self.wait_for(lambda: bool(ready)))
+            self.assertEqual(Path(ready[0]), chosen)
+            schedule = ScheduleDialog(self.window, self.runtime)
+            self.dialogs.append(schedule)
+            schedule.show()
+            second = self.root / '定时 目标'
+            second.mkdir()
+            self._click_folder_picker(schedule.browse, second)
+            self.assertEqual(Path(schedule.folder.text()), second)
+            self.assertEqual(Path(self.window.path.text()), chosen)
+        finally:
+            manager.set_enabled(False)
+            self.qt.removeEventFilter(manager)
+            manager._restore_message_boxes()
+            manager.deleteLater()
+            del self.qt._xphos_glass_manager
+            if previous:
+                self.qt._xphos_glass_manager = previous
+                self.qt.installEventFilter(previous)
 
 
 if __name__=='__main__':unittest.main()

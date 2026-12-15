@@ -1,6 +1,6 @@
 """Small native Qt press, pointer and selection responses; no rendered snapshots."""
 from PySide6.QtCore import QEasingCurve, Property, QPropertyAnimation, QRectF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QRadialGradient
 from PySide6.QtWidgets import QAbstractButton, QWidget
 
 
@@ -28,8 +28,7 @@ class FeedbackOverlay(QWidget):
         self.pointer=QRectF(control.rect()).center()
         self.setObjectName('glassFeedbackOverlay')
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        # Let Qt repaint the parent under each frame of the translucent fill.
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.animation=QPropertyAnimation(self,b'level',self)
         self.animation.setDuration(125)
@@ -80,15 +79,15 @@ class FeedbackOverlay(QWidget):
         inset=1+self._press*(1.7 if self.kind=='primary' else .5)
         rect=QRectF(self.rect()).adjusted(inset,inset,-inset,-inset)
         radius=min(12.,rect.height()/2)
+        # The button's own style or GlowButton owns its sole outline.
+        painter.setPen(Qt.PenStyle.NoPen)
         if self.kind=='danger':
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(QColor(225,151,164,round(78*self._level)),1.0))
+            painter.setBrush(QColor(225,105,120,round((18+18*self._press)*self._level)))
         elif self.kind in {'tool','field'}:
             gradient=QRadialGradient(self.pointer,max(24.,min(rect.width(),rect.height())*1.2))
             gradient.setColorAt(0,QColor(194,222,255,round(31*self._level)))
             gradient.setColorAt(1,QColor(148,190,245,0))
             painter.setBrush(gradient)
-            painter.setPen(QPen(QColor(197,224,255,round(70*self._level)),.9))
         elif self.kind == 'primary':
             gradient = QRadialGradient(self.pointer, max(40., rect.width() * .7))
             strength = self._level * (1 + .8 * self._press)
@@ -96,27 +95,23 @@ class FeedbackOverlay(QWidget):
             gradient.setColorAt(.5, QColor(216, 235, 255, round(25 * strength)))
             gradient.setColorAt(1, QColor(124, 176, 255, 0))
             painter.setBrush(gradient)
-            painter.setPen(QPen(QColor(235, 244, 255, round(124 * strength)), 1.2))
         else:
             gradient=QLinearGradient(rect.topLeft(),rect.bottomLeft())
             gradient.setColorAt(0,QColor(240,249,255,round(26*self._level)))
             gradient.setColorAt(.55,QColor(162,207,255,round(5*self._level)))
             gradient.setColorAt(1,QColor(114,164,235,round((20+15*max(0,self._press))*self._level)))
             painter.setBrush(gradient)
-            painter.setPen(QPen(QColor(207,231,255,round(105*self._level)),1.0))
         painter.drawRoundedRect(rect,radius,radius)
         painter.end()
 
 
 class SelectionLens(QWidget):
-    """A mouse-transparent rim travels between exclusive buttons or native tabs."""
+    """A temporary highlight travels between exclusive buttons or tabs."""
     def __init__(self,parent,enabled):
         super().__init__(parent)
         self.enabled=enabled
         self._rect=QRectF();self._target=QRectF()
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.animation=QPropertyAnimation(self,b'lensRect',self)
         self.animation.setDuration(210)
@@ -143,6 +138,6 @@ class SelectionLens(QWidget):
     def paintEvent(self,event):
         if self._rect.isEmpty():return
         painter=QPainter(self);painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(QColor(196,221,255,145),1.0))
-        painter.setBrush(QColor(181,213,255,15))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(181,213,255,36))
         painter.drawRoundedRect(self._rect,9,9);painter.end()

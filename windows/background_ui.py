@@ -735,7 +735,7 @@ class BackgroundEditorDialog(GlassDialog):
                 preview_bytes=preview,
                 source_size=(self.source_image.width(), self.source_image.height()),
                 preview_size=preview_size,
-                aspect=preview_size[0] / max(1, preview_size[1]))
+                aspect=preview_size[0] / max(1, preview_size[1]), activate=True)
         except (BackgroundError, OSError, ValueError) as error:
             QMessageBox.warning(self, t(self.lang, '无法保存背景'), t(self.lang,str(error)))
             return
@@ -851,9 +851,8 @@ class BackgroundSettingsDialog(GlassDialog):
             return
         try:
             self.store.set_mode(mode)
-        except BackgroundError as error:
-            QMessageBox.warning(self, t(self.language, '无法切换主题'), t(self.language,str(error)))
-            self.refresh()
+        except (BackgroundError, OSError) as error:
+            self._save_failed(error, '无法切换主题')
             return
         self.changed.emit()
         self.refresh()
@@ -862,9 +861,16 @@ class BackgroundSettingsDialog(GlassDialog):
         self.opacity_label.setText(f'{int(value)}%')
         try:
             self.store.set_overlay(self.current_page, value)
-        except BackgroundError:
+        except (BackgroundError, OSError) as error:
+            self._save_failed(error)
             return
         self.changed.emit()
+
+    def _save_failed(self, error, title='无法保存背景'):
+        # The store still points at the last committed snapshot. Restore the
+        # controls before a warning enters a nested Qt event loop.
+        self.refresh()
+        QMessageBox.warning(self, t(self.language, title), t(self.language, str(error)))
 
     def edit_current(self):
         config = self.store.page_config(self.current_page)
@@ -884,17 +890,18 @@ class BackgroundSettingsDialog(GlassDialog):
             overlay=config.get('overlay', DEFAULT_OVERLAY) if config else DEFAULT_OVERLAY)
         try:
             if editor.exec() == QDialog.DialogCode.Accepted:
-                self.store.set_mode('custom')
                 self.changed.emit()
                 self.refresh()
         finally:
             editor.deleteLater()
 
     def remove_current(self):
-        if not self.store.remove_page(self.current_page):
+        try:
+            if not self.store.remove_page(self.current_page):
+                return
+        except (BackgroundError, OSError) as error:
+            self._save_failed(error)
             return
-        if not self.store.has_custom():
-            self.store.set_mode('default')
         self.changed.emit()
         self.refresh()
 

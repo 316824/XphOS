@@ -36,6 +36,33 @@ class CheckInStampTests(unittest.TestCase):
     def dialog(self):
         dialog=CheckInDialog(self.parent,self.state);self.dialogs.append(dialog);return dialog
 
+    def test_reward_toggle_keeps_dialog_and_restores_calendar_on_short_screens(self):
+        dialog=self.dialog()
+        dialog.show()
+        for width,height in ((640,700),(510,500)):
+            dialog.resize(width,height)
+            self.app.processEvents()
+            self.app.processEvents()
+            original=dialog.geometry()
+            calendar=dialog.calendar.geometry()
+            viewport=dialog.contents_scroll.viewport()
+            for _ in range(3):
+                dialog.rewards_toggle.click()
+                self.app.processEvents()
+                self.app.processEvents()
+                self.assertEqual(dialog.geometry(),original)
+                self.assertTrue(dialog.reward_section.isVisible())
+                for control in (dialog.rewards_toggle,dialog.popular_button,dialog.tabs.tabBar()):
+                    center=control.mapTo(viewport,control.rect().center())
+                    self.assertTrue(viewport.rect().contains(center),control.objectName())
+                dialog.rewards_toggle.click()
+                self.app.processEvents()
+                self.app.processEvents()
+                self.assertTrue(dialog.reward_section.isHidden())
+                self.assertEqual(dialog.geometry(),original)
+                self.assertEqual(dialog.calendar.geometry(),calendar)
+                self.assertEqual(dialog.contents_scroll.verticalScrollBar().value(),0)
+
     def test_random_choice_is_persisted_and_repeated_check_does_not_reroll(self):
         today=QDate.currentDate().toString('yyyy-MM-dd')
         choose=Mock(return_value=STAMPS[1])

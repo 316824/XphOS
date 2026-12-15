@@ -67,6 +67,79 @@ class BackgroundWindowLifecycleTests(unittest.TestCase):
         background_ui.install_background_host(window, self.store, page)
         return window
 
+    def test_settings_edit_and_removal_each_commit_the_resulting_mode_only_once(self):
+        self.store.set_mode('default')
+        dialog = background_ui.BackgroundSettingsDialog(self.host, self.store)
+        self.windows.append(dialog)
+
+        def save(editor):
+            editor.save_selection()
+            return editor.result()
+
+        with patch.object(background_ui.BackgroundEditorDialog, 'exec', save), \
+             patch.object(self.store, '_write', wraps=self.store._write) as write:
+            dialog.edit_current()
+            self.assertEqual(self.store.mode(), 'custom')
+            self.assertEqual(write.call_count, 1)
+            self.store.set_mode('custom')
+            self.store.set_overlay('workspace', dialog.opacity.value())
+            self.assertEqual(write.call_count, 1, 'Unchanged settings should not rewrite the file')
+            dialog.remove_current()
+            self.assertEqual(write.call_count, 2)
+        self.assertFalse(self.store.has_custom())
+        self.assertEqual(BackgroundStore(self.store.data_dir).mode(), 'default')
+
+    def test_transient_windows_background_lock_recovers_without_a_second_user_action(self):
+        replace = os.replace
+        error = PermissionError('background settings busy')
+        error.winerror = 5
+        def retry(source, destination):
+            if writes.call_count == 1:
+                raise error
+            replace(source, destination)
+
+        with patch('background_store.os.replace', side_effect=retry) as writes:
+            self.store.set_overlay('workspace', 42)
+            self.assertEqual(writes.call_count, 2)
+        reloaded = BackgroundStore(self.store.data_dir)
+        self.assertEqual(reloaded.page_config('workspace')['overlay'], 42)
+
+    def test_unwritable_manifest_restores_preview_settings_and_control_values(self):
+        dialog = background_ui.BackgroundSettingsDialog(self.host, self.store)
+        self.windows.append(dialog)
+        previous = self.store.page_config('workspace')
+        image = self.store.preview_path('workspace')
+        old_contents = image.read_bytes()
+        old_manifest = self.store.json_path.read_bytes()
+        replace = os.replace
+        changes = []
+        dialog.changed.connect(lambda: changes.append(dialog.current_page))
+
+        def deny_manifest(source, destination):
+            if destination == self.store.json_path:
+                raise PermissionError('background settings busy')
+            replace(source, destination)
+
+        with patch('background_store.os.replace', side_effect=deny_manifest), \
+             patch.object(background_ui.QMessageBox, 'warning') as warning:
+            dialog.mode_combo.setCurrentIndex(dialog.mode_combo.findData('default'))
+            dialog.opacity.setValue(25)
+            dialog.remove_button.click()
+            with self.assertRaises(background_ui.BackgroundError):
+                self._save_background('workspace', '#2080ff')
+            with self.assertRaises(background_ui.BackgroundError):
+                self._save_background('calendar', '#2080ff')
+        self.assertEqual(warning.call_count, 3)
+        self.assertFalse(changes)
+        self.assertEqual(dialog.mode_combo.currentData(), 'custom')
+        self.assertEqual(dialog.opacity.value(), previous['overlay'])
+        self.assertTrue(dialog.remove_button.isEnabled())
+        self.assertEqual(self.store.page_config('workspace'), previous)
+        self.assertEqual(self.store.json_path.read_bytes(), old_manifest)
+        self.assertEqual(image.read_bytes(), old_contents)
+        self.assertEqual(list(self.store.root.iterdir()), [image])
+        self.assertFalse(list(self.store.data_dir.glob('.backgrounds-*.tmp')))
+
     def test_unconfigured_dialogs_never_remove_visible_workspace_image(self):
         original = self.host._background_layer.pixmap.cacheKey()
         # These are the four entry points from the user report, plus nested

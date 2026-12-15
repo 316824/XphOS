@@ -7,12 +7,11 @@ import os
 import time
 from weakref import WeakSet
 
-from PySide6.QtCore import (QEasingCurve, QEvent, QObject, Signal, QSignalBlocker,
+from PySide6.QtCore import (QEasingCurve, QEvent, QObject, Property, Signal, Slot, QSignalBlocker,
     QParallelAnimationGroup, QPoint, QPropertyAnimation, Qt, QTimer, QUrl)
 from PySide6.QtGui import QDesktopServices, QPainter
-from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication,
-    QComboBox, QDialog, QGraphicsOpacityEffect, QLineEdit, QMenu, QMessageBox,
-    QSlider, QTabBar, QWidget)
+from PySide6.QtWidgets import (QApplication, QDialog, QGraphicsOpacityEffect,
+    QMenu, QMessageBox, QPushButton, QTabBar, QWidget)
 from shiboken6 import isValid
 from glass_interactions import FeedbackOverlay as _FeedbackOverlay, SelectionLens
 
@@ -25,7 +24,8 @@ RISE_PX = 10
 _FEEDBACK_EVENTS = frozenset((
     QEvent.Type.Enter, QEvent.Type.Leave, QEvent.Type.MouseButtonPress,
     QEvent.Type.MouseButtonRelease, QEvent.Type.MouseMove,
-    QEvent.Type.FocusIn, QEvent.Type.FocusOut,
+    QEvent.Type.FocusOut, QEvent.Type.WindowDeactivate, QEvent.Type.EnabledChange,
+    QEvent.Type.Resize, QEvent.Type.Hide, QEvent.Type.Show,
 ))
 
 
@@ -55,7 +55,11 @@ def animations_enabled(widget=None):
     manager = getattr(app, '_xphos_glass_manager', None) if app else None
     # Test-only window construction and imported tools retain immediate Qt
     # semantics until the application explicitly installs the presentation.
-    return bool(manager and manager.enabled())
+    if not manager or not manager.enabled():
+        return False
+    if widget is not None:
+        manager._motion_widgets.add(widget)
+    return True
 
 
 def _read_setting(settings):
@@ -143,6 +147,7 @@ class SurfaceMotion(QObject):
         group.finished.connect(self._finished)
         group.start()
 
+    @Slot()
     def _finished(self):
         callback, self.callback = self.callback, None
         group, self.group = self.group, None
@@ -271,6 +276,7 @@ class GlassPresentation(QObject):
         self._reduced = False
         self._feedback = WeakSet()
         self._lenses = WeakSet()
+        self._motion_widgets = WeakSet()
         self._policy_enabled = None
         self._message_box_methods = {}
         # Keep the public Qt type and every existing call/mock site intact.
@@ -325,12 +331,16 @@ class GlassPresentation(QObject):
         self.motion_changed.emit()
 
     def _settle_all(self):
-        for widget in self.app.allWidgets():
+        # Do not create wrappers for unrelated, partially constructed or
+        # closing native widgets while changing the accessibility preference.
+        for widget in list(self._motion_widgets):
             if not isValid(widget):
                 continue
             surface = getattr(widget, '_glass_motion', None)
             if surface and isValid(surface):
                 surface.stop(finish=True)
+                if not isValid(widget):
+                    continue
             settle = getattr(widget, '_settle_motion', None)
             if callable(settle):
                 settle()
@@ -352,12 +362,12 @@ class GlassPresentation(QObject):
                 control._glass_lens = lens
                 self._lenses.add(lens)
                 def update(index):
-                    if isValid(control) and 0 <= index < control.count():
+                    if isValid(lens) and isValid(control) and 0 <= index < control.count():
                         lens.travel(control.tabRect(index))
                 control.currentChanged.connect(update)
                 update(control.currentIndex())
             return
-        if not isinstance(control, QAbstractButton) or not control.isCheckable():
+        if not isinstance(control, QPushButton) or not control.isCheckable():
             return
         group = control.group()
         if group is None or not group.exclusive():
@@ -371,65 +381,55 @@ class GlassPresentation(QObject):
             group._glass_lens = lens
             self._lenses.add(lens)
             def update(button, checked):
-                if checked and isValid(button):
+                if checked and isValid(lens) and isValid(button):
                     lens.travel(button.geometry())
             group.buttonToggled.connect(update)
             if group.checkedButton() is not None:
                 lens.travel(group.checkedButton().geometry())
 
     def eventFilter(self, watched, event):
+        # Only _MotionDialogMixin owns a dialog's lifecycle. Intercepting a
+        # Qt-owned dialog's Close can turn an accepted selection into a reject.
         kind = event.type()
-        if kind not in _FEEDBACK_EVENTS and kind not in (QEvent.Type.Show, QEvent.Type.Close):
+        if kind not in _FEEDBACK_EVENTS or not isinstance(watched, (QPushButton, QTabBar)):
             return False
-        if not isinstance(watched, QWidget):
+        if kind in (QEvent.Type.Resize, QEvent.Type.Hide, QEvent.Type.EnabledChange,
+                    QEvent.Type.FocusOut, QEvent.Type.WindowDeactivate):
+            feedback = getattr(watched, '_glass_feedback', None)
+            if feedback is not None and isValid(feedback):
+                feedback.settle()
+            return False
+        host = QWidget.window(watched)
+        if (isinstance(host, QMenu) or host.windowType() in (Qt.WindowType.Popup, Qt.WindowType.ToolTip)
+                or (isinstance(host, QDialog) and not isinstance(host, GlassDialog))):
             return False
         if kind == QEvent.Type.Show:
             self._selection(watched)
-        # Policy changes are delivered by the settings action and policy timer.
-        # Avoid a system query on every mouse movement or large list relayout.
-        if not self._policy_enabled:
             return False
-        if kind == QEvent.Type.Show and watched.isWindow():
-            if isinstance(watched, (QDialog, QMenu)) and not isinstance(watched, _MotionDialogMixin):
-                surface = getattr(watched, '_glass_motion', None)
-                if surface is None:
-                    surface = SurfaceMotion(watched)
-                    watched._glass_motion = surface
-                surface.run(True)
-        elif kind == QEvent.Type.Close and watched.isWindow():
-            if (isinstance(watched, QDialog) and not isinstance(watched, _MotionDialogMixin)
-                    and not watched.property('glassClosePass') and self.enabled()):
-                event.ignore()
-                surface = getattr(watched, '_glass_motion', None)
-                if surface is None:
-                    surface = SurfaceMotion(watched)
-                    watched._glass_motion = surface
-                if not surface.callback:
-                    def finish():
-                        if isValid(watched):
-                            watched.setProperty('glassClosePass', True)
-                            watched.close()
-                            if isValid(watched):
-                                watched.setProperty('glassClosePass', False)
-                    surface.run(False, finish)
-                return True
-        elif kind in _FEEDBACK_EVENTS:
-            eligible = isinstance(watched, (QAbstractButton, QLineEdit, QComboBox, QSlider, QAbstractSpinBox))
-            if eligible and watched.isEnabled() and not watched.property('glassFeedbackDisabled'):
-                feedback = getattr(watched, '_glass_feedback', None)
-                if feedback is None:
-                    feedback = _FeedbackOverlay(watched)
-                    watched._glass_feedback = feedback
-                    self._feedback.add(feedback)
-                    watched.setMouseTracking(True)
-                if kind in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonPress, QEvent.Type.Enter):
-                    feedback.point_at(event.position())
-                    if kind == QEvent.Type.MouseMove and feedback.isVisible():
-                        return False
-                pressed = (kind == QEvent.Type.MouseButtonPress or
-                           feedback._pressed and kind not in (QEvent.Type.MouseButtonRelease, QEvent.Type.FocusOut))
-                active = pressed or watched.underMouse() or watched.hasFocus()
-                feedback.transition(1.0 if active else 0.0, pressed)
+        if not self._policy_enabled or not isinstance(watched, QPushButton):
+            return False
+        feedback = getattr(watched, '_glass_feedback', None)
+        if not watched.isEnabled() or watched.isCheckable() or watched.property('glassFeedbackDisabled'):
+            if feedback is not None and isValid(feedback):
+                feedback.settle()
+            return False
+        if kind == QEvent.Type.Leave:
+            if feedback is not None and isValid(feedback) and feedback.isVisible():
+                feedback.transition(0.0)
+            return False
+        if feedback is None or not isValid(feedback):
+            feedback = _FeedbackOverlay(watched)
+            watched._glass_feedback = feedback
+            self._feedback.add(feedback)
+            watched.setMouseTracking(True)
+        if hasattr(event, 'position'):
+            feedback.point_at(event.position())
+        inside = watched.rect().contains(feedback.pointer.toPoint())
+        if kind == QEvent.Type.MouseMove and feedback.isVisible() and feedback.animation.endValue() == float(inside):
+            return False
+        pressed = kind == QEvent.Type.MouseButtonPress or (
+            kind == QEvent.Type.MouseMove and bool(event.buttons() & Qt.MouseButton.LeftButton))
+        feedback.transition(float(inside), inside and pressed)
         return False
 
 
@@ -505,13 +505,19 @@ class _ContentOverlay(QWidget):
         self.snapshot = snapshot
         self.setGeometry(widget.rect())
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self._opacity = 1.0
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
 
+    def set_opacity(self, value):
+        self._opacity = float(value)
+        self.update()
+
+    opacity = Property(float, lambda self: self._opacity, set_opacity)
+
+    @Slot()
     def finish(self):
         if hasattr(self, 'animation'):
             self.animation.stop()
-        self.setGraphicsEffect(None)
         widget = self.parentWidget()
         if widget is not None and getattr(widget, '_glass_content_overlay', None) is self:
             widget._glass_content_overlay = None
@@ -520,6 +526,7 @@ class _ContentOverlay(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
+        painter.setOpacity(self._opacity)
         painter.drawPixmap(self.rect(), self.snapshot)
         painter.end()
 
@@ -529,25 +536,21 @@ def animate_content(widget, change, duration=CONTENT_MS):
     previous = getattr(widget, '_glass_content_overlay', None)
     if previous is not None and isValid(previous):
         previous.finish()
-    if not animations_enabled(widget) or not widget.isVisible():
+    if (not animations_enabled(widget) or not widget.isVisible()
+            or QWidget.window(widget).graphicsEffect() is not None):
         change()
         return None
     snapshot = widget.grab()
     change()
     overlay = _ContentOverlay(widget, snapshot)
     widget._glass_content_overlay = overlay
-    effect = QGraphicsOpacityEffect(overlay)
-    overlay.setGraphicsEffect(effect)
-    animation = QPropertyAnimation(effect, b'opacity', overlay)
+    animation = QPropertyAnimation(overlay, b'opacity', overlay)
     animation.setDuration(max(200, min(300, int(duration))))
     animation.setEasingCurve(QEasingCurve.Type.OutCubic)
     animation.setStartValue(1.0)
     animation.setEndValue(0.0)
     overlay.animation = animation
-    def finished():
-        if isValid(overlay):
-            overlay.finish()
-    animation.finished.connect(finished)
+    animation.finished.connect(overlay.finish)
     overlay.show()
     overlay.raise_()
     animation.start()
@@ -572,6 +575,9 @@ def glass_stylesheet(dark=True):
         QFrame#queueItem {{border:1px solid {rim};border-radius:12px;}}
         QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox,QDateTimeEdit {{
             border:1px solid {rim};color:{text};
+        }}
+        QAbstractSpinBox QLineEdit, QComboBox QLineEdit {{
+            border:0;background:transparent;padding:0;margin:0;
         }}
         QPushButton,QToolButton {{
             background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 {surface},stop:1 {lower});

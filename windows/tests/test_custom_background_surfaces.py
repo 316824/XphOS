@@ -12,7 +12,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QBuffer,QCoreApplication,QEvent,QIODevice,QPoint,QSettings
 from PySide6.QtGui import QColor,QImage,QPainter,QPalette
 from PySide6.QtWidgets import (QAbstractSpinBox,QApplication,QComboBox,QDialog,
-    QLineEdit,QStyle,QStyleOption,QVBoxLayout)
+    QLineEdit,QPushButton,QStyle,QStyleOption,QVBoxLayout)
 
 from app_state import AppState
 from background_ui import _capture_window_controls,load_preview
@@ -124,6 +124,21 @@ class CustomBackgroundSurfaceTests(unittest.TestCase):
         self.assertEqual(window.background_layer.pixmap.cacheKey(),image_key)
         self.assertEqual(fields,(window.profile,window.path,window.content_combo))
 
+    def test_toolbar_rolls_back_unsaved_background_changes(self):
+        window = self.window
+        self.show_background(window, 'workspace', '#00ff00', overlay=35)
+        store = window.background_store
+        with patch.object(store, '_write', side_effect=PermissionError('busy')), \
+                patch.object(window.update_controller, 'toast') as toast:
+            window.background_mode_switch.click()
+            self.assertTrue(window.background_mode_switch.isChecked())
+            self.assertEqual(store.mode(), 'custom')
+            window.background_opacity.setValue(85)
+            self.assertEqual(window.background_opacity.value(), 35)
+            self.assertEqual(window.background_opacity_value.text(), '35%')
+            self.assertEqual(window.background_layer.overlay, 35)
+            self.assertEqual(toast.call_count, 2)
+
     def test_disabling_custom_background_restores_normal_field_palette(self):
         for dark in (True,False):
             with self.subTest(dark=dark):
@@ -147,6 +162,25 @@ class CustomBackgroundSurfaceTests(unittest.TestCase):
                     self.assertGreaterEqual(int(field.font().weight()),600)
                     field.clear();self.settle()
                     self.assertLess(int(field.font().weight()),600)
+
+    def test_short_schedule_keeps_footer_clear_of_the_scrollable_list(self):
+        dialog = ScheduleDialog(self.window, self.runtime)
+        self.dialogs.append(dialog)
+        dialog.resize(640, 550)
+        dialog.show()
+        self.settle()
+        scroll = dialog.contents_scroll
+        bar = scroll.verticalScrollBar()
+        self.assertGreater(bar.maximum(), 0)
+        bar.setValue(bar.maximum())
+        self.settle()
+        actions = [b for b in dialog.findChildren(QPushButton) if b.parentWidget() is dialog]
+        self.assertEqual(len(actions), 2)
+        for button in actions:
+            self.assertGreater(button.y(), scroll.geometry().bottom())
+            self.assertTrue(dialog.rect().contains(button.geometry()))
+        self.assertTrue(scroll.viewport().rect().contains(
+            dialog.items.mapTo(scroll.viewport(), dialog.items.rect().bottomRight())))
 
     def test_schedule_fields_and_list_use_only_their_own_background(self):
         self.show_background(self.window,'workspace','#ff0000')

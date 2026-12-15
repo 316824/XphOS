@@ -202,6 +202,59 @@ def check_recycle_and_incremental(app,window,directory):
         raise RuntimeError('Cancellation persistence must run off the GUI thread.')
 
 
+def check_interactive_surfaces(app, window, state, directory):
+    """Exercise the real Qt dialog lifecycle and motion in the packaged app."""
+    from PySide6.QtWidgets import QFileDialog
+    from background_ui import BackgroundSettingsDialog
+    from glass_ui import install_glass
+
+    manager = install_glass(app, settings=state, force_motion=True)
+    manager.set_enabled(True)
+    folder = Path(directory) / '保存 目录'
+    folder.mkdir()
+    window.settings.setValue('last_download_path', str(folder))
+    results = []
+
+    def accept_folder():
+        picker = app.activeModalWidget()
+        if isinstance(picker, QFileDialog):
+            picker.finished.connect(results.append)
+            picker.setDirectory(str(folder))
+            picker.accept()
+        elif picker is not None:
+            picker.reject()
+
+    QTimer.singleShot(100, accept_folder)
+    window.browse.click()
+    if results != [1] or Path(window.path.text()) != folder:
+        raise RuntimeError('The real folder picker must return one accepted destination.')
+    themes = BackgroundSettingsDialog(window, window.background_store, language=window.lang)
+    try:
+        QTimer.singleShot(55, themes.reject)
+        if themes.exec() != 0 or themes.graphicsEffect() is not None:
+            raise RuntimeError('Background settings did not close cleanly during entry.')
+    finally:
+        themes.deleteLater()
+    calendar = CheckInDialog(window, state)
+    try:
+        calendar.show()
+        app.processEvents()
+        initial = calendar.size()
+        for _ in range(2):
+            calendar.rewards_toggle.click()
+            app.processEvents()
+            calendar.rewards_toggle.click()
+            app.processEvents()
+        if calendar.size() != initial or calendar.reward_section.isVisible():
+            raise RuntimeError('The calendar grew after closing rewards.')
+        calendar.reject()
+        manager.set_enabled(False)
+        if calendar.isVisible() or calendar.graphicsEffect() is not None:
+            raise RuntimeError('Disabling motion did not finish the calendar transition.')
+    finally:
+        calendar.deleteLater()
+
+
 def run(window_class, output):
     if os.name == 'nt':
         import ctypes
@@ -377,7 +430,11 @@ def run(window_class, output):
                 chosen=window.choose_titles(titles)
                 if chosen!={entry['url'] for entry in titles}:
                     raise RuntimeError('The frozen cover picker did not return the selected URLs.')
+                check_interactive_surfaces(app, window, state, directory)
                 report.update(ok=True, checks=[
+                    'single accepted folder result with application motion installed',
+                    'background settings modal open and early dismissal',
+                    'stable calendar size and clean transition cancellation',
                     'QtCore/QtGui/QtWidgets import', 'native GUI startup',
                     'bundled icon', 'input validation', 'language switching',
                     'theme switching', 'rainbow progress painting',

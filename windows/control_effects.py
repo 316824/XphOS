@@ -3,11 +3,36 @@ from weakref import WeakSet
 
 from PySide6.QtCore import QEvent, QPointF, QRect, Qt
 from PySide6.QtGui import QColor, QPainter, QRadialGradient
-from PySide6.QtWidgets import QAbstractScrollArea, QStyle, QStyleOptionButton, QWidget
+from PySide6.QtWidgets import QAbstractScrollArea, QCheckBox, QStyle, QStyleOptionButton, QWidget
 
 
 DARK_GLOW = '#b89af4'
 LIGHT_GLOW = '#8963cf'
+
+
+class IndicatorCheckBox(QCheckBox):
+    """Only the painted indicator accepts pointer input, including inside a card."""
+
+    def indicator_rect(self):
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        return self.style().subElementRect(
+            QStyle.SubElement.SE_CheckBoxIndicator, option, self).intersected(self.rect())
+
+    def hitButton(self, position):
+        return self.indicator_rect().contains(position)
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        # QAbstractButton ignores a miss. Don't let its parent turn a click
+        # in the checkbox's padding into a cover-card or task-row selection.
+        if event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
 
 
 class ControlGlowOverlay(QWidget):
@@ -17,36 +42,41 @@ class ControlGlowOverlay(QWidget):
         super().__init__(window)
         self.controls = WeakSet()
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        # This is a child layer. Let Qt repaint the underlying controls before
+        # each translucent pass so the previous highlights cannot accumulate.
+        self.setAutoFillBackground(False)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         window.installEventFilter(self)
         for area in window.findChildren(QAbstractScrollArea):
-            area.verticalScrollBar().valueChanged.connect(lambda *_: self.update())
-            area.horizontalScrollBar().valueChanged.connect(lambda *_: self.update())
-        self.sync()
+            area.verticalScrollBar().valueChanged.connect(self.update)
+            area.horizontalScrollBar().valueChanged.connect(self.update)
+        self.hide()
 
     def sync(self):
+        if not self.controls:
+            self.hide()
+            return
         self.setGeometry(self.parentWidget().rect())
-        self.show()
-        self.raise_()
-        particles = getattr(self.parentWidget(), 'overlay', None)
-        if particles is not None and particles is not self:
-            self.stackUnder(particles)
+        if self.isHidden():
+            self.show()
+            particles = getattr(self.parentWidget(), 'overlay', None)
+            if particles is not None and particles is not self:
+                self.stackUnder(particles)
+            else:
+                self.raise_()
+        self.update()
 
     def refresh(self, control):
-        if control._glow > 0 or control._ripple > 0:
+        if control.isVisible() and control.isEnabled() and (control._glow > 0 or control._ripple > 0):
             self.controls.add(control)
         else:
             self.controls.discard(control)
         self.sync()
-        self.update()
 
     def eventFilter(self, watched, event):
         if watched is self.parentWidget() and event.type() in (
                 QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.LayoutRequest):
             self.sync()
-            self.update()
         return super().eventFilter(watched, event)
 
     def paintEvent(self, event):
@@ -62,10 +92,7 @@ class ControlGlowOverlay(QWidget):
                     hover, ripple = control._glow, control._ripple
                     if hover <= 0 and ripple <= 0:
                         continue
-                    option = QStyleOptionButton()
-                    control.initStyleOption(option)
-                    indicator = control.style().subElementRect(
-                        QStyle.SubElement.SE_CheckBoxIndicator, option, control)
+                    indicator = control.indicator_rect()
                     if not control.visibleRegion().contains(indicator.center()):
                         continue
                     center = QPointF(control.mapTo(self.parentWidget(), indicator.center()))
@@ -122,9 +149,9 @@ def refresh_checkbox_effect(control):
     if window is control:
         return  # A new checkbox has not been inserted into the layout yet.
     overlay = getattr(window, '_control_glow_overlay', None)
-    if overlay is None and control._glow <= 0 and control._ripple <= 0:
-        return
     if overlay is None:
+        if not control.isVisible() or not control.isEnabled() or (control._glow <= 0 and control._ripple <= 0):
+            return
         overlay = ControlGlowOverlay(window)
         window._control_glow_overlay = overlay
     overlay.refresh(control)

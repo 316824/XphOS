@@ -10,6 +10,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings
+from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QApplication, QWidget
 
 import download_pawchive_images as desktop
@@ -20,6 +21,11 @@ class WindowModeTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
         cls.app.setQuitOnLastWindowClosed(False)
+        # The offscreen plugin does not automatically discover Windows fonts.
+        fonts = Path(os.environ.get('WINDIR', 'C:/Windows')) / 'Fonts'
+        for name in ('segoeui.ttf', 'seguisb.ttf', 'msyh.ttc', 'msyhbd.ttc'):
+            if (fonts / name).is_file():
+                QFontDatabase.addApplicationFont(str(fonts / name))
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix='pawchive_window_test_')
@@ -35,6 +41,33 @@ class WindowModeTests(unittest.TestCase):
         self.app.processEvents()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         self.directory.cleanup()
+
+    def test_localized_reward_badge_has_room_for_ink_and_adjacent_controls(self):
+        from feature_text import reward_tr
+        window = self.window
+        badge = window.reward_badge
+        for portrait, width in ((False, 1100), (False, 1000), (False, 900), (True, 640)):
+            window.set_layout_mode(portrait)
+            window.resize(width, 760)
+            window.background_controls.show()
+            window.artist_cards_button.set_archive_state(1234, True)
+            for language in desktop.TEXT:
+                with self.subTest(language=language, width=width):
+                    level = reward_tr(language, 'level_legend')
+                    title = reward_tr(language, 'badge_hundred_day_streak')
+                    badge.setText(f'✦ {level} · {title}')
+                    self.app.processEvents()
+                    self.app.processEvents()
+                    self.assertIn(level, badge.text())
+                    self.assertIn(title, badge.text())
+                    for line in badge.text().splitlines():
+                        self.assertGreaterEqual(badge.contentsRect().width(),
+                                                badge.fontMetrics().horizontalAdvance(line) + 2)
+                    self.assertGreaterEqual(badge.height(), badge.sizeHint().height())
+                    self.assertFalse(badge.grab().isNull())
+                    for widget in (window.heading, window.artist_cards_button, window.language):
+                        self.assertFalse(badge.geometry().intersects(widget.geometry()))
+                        self.assertTrue(window.rect().contains(widget.geometry()))
 
     def test_expanded_window_blocks_portrait_until_restored(self):
         for expand in (self.window.showMaximized, self.window.showFullScreen):

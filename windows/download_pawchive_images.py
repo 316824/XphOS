@@ -12,10 +12,10 @@ from bs4 import BeautifulSoup
 from PySide6.QtCore import QEvent, Qt, QThread, Signal, QTimer, QPointF, QRect, QRectF, QEasingCurve, QPropertyAnimation, Property, QSettings, QUrl, QSize
 from PySide6.QtGui import QColor, QPainter, QPen, QBrush, QRadialGradient, QFont, QPixmap, QIcon, QLinearGradient, QGradient, QFontMetricsF, QPainterPath, QDesktopServices
 from glass_ui import GlassDialog
-from PySide6.QtWidgets import QStyle, QStyleOptionButton
+from control_effects import IndicatorCheckBox
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QFileDialog, QComboBox, QTextEdit, QFrame,
-    QAbstractButton, QCheckBox, QDialog, QDialogButtonBox,
+    QAbstractButton, QDialog, QDialogButtonBox,
     QScrollArea, QGridLayout, QSpinBox, QSizePolicy, QGraphicsDropShadowEffect,
     QGraphicsOpacityEffect,
     QListWidget, QListWidgetItem, QInputDialog,
@@ -615,9 +615,11 @@ class ThemeSwitch(QAbstractButton):
                 p.drawLine(QPointF(x+14+math.cos(a)*7,18+math.sin(a)*7),QPointF(x+14+math.cos(a)*9,18+math.sin(a)*9))
         p.end()
 
-class GlowCheckBox(QCheckBox):
+class GlowCheckBox(IndicatorCheckBox):
     def __init__(self,*args):
         super().__init__(*args); self.setAttribute(Qt.WidgetAttribute.WA_Hover,True); self._glow=0.0
+        self._indicator_hovered = False
+        self.setMouseTracking(True)
         self.glow_anim=QPropertyAnimation(self,b'glowLevel',self); self.glow_anim.setDuration(125); self.glow_anim.setEasingCurve(QEasingCurve.Type.OutCubic)
         self._ripple=0.0; self.ripple_anim=QPropertyAnimation(self,b'rippleLevel',self); self.ripple_anim.setDuration(280); self.ripple_anim.setStartValue(0.0); self.ripple_anim.setEndValue(1.0); self.ripple_anim.setEasingCurve(QEasingCurve.Type.OutCubic); self.ripple_anim.finished.connect(self.finish_ripple); self.stateChanged.connect(self.checked_ripple)
     def getGlow(self): return self._glow
@@ -630,12 +632,15 @@ class GlowCheckBox(QCheckBox):
     rippleLevel=Property(float,getRipple,setRipple)
     def checked_ripple(self,state):
         from glass_ui import animations_enabled
-        if not animations_enabled(self): self.ripple_anim.stop(); self.setRipple(0.0); return
-        if state:
-            self.ripple_anim.stop(); self._ripple=0.0; self.ripple_anim.start()
+        if not state or not self.isVisible() or not self.isEnabled() or not animations_enabled(self):
+            self.ripple_anim.stop()
+            if self._ripple:
+                self.setRipple(0.0)
+            return
+        self.ripple_anim.stop(); self._ripple=0.0; self.ripple_anim.start()
     def _settle_motion(self):
         self.glow_anim.stop(); self.ripple_anim.stop()
-        self.setGlow(1.0 if self.underMouse() else 0.0); self.setRipple(0.0)
+        self.setGlow(1.0 if self._indicator_hovered else 0.0); self.setRipple(0.0)
     def animate_glow(self,target):
         from glass_ui import animations_enabled
         self.glow_anim.stop()
@@ -646,13 +651,44 @@ class GlowCheckBox(QCheckBox):
     def refresh_effect(self):
         from control_effects import refresh_checkbox_effect
         refresh_checkbox_effect(self)
-    def enterEvent(self,event):
-        self.animate_glow(1.0); super().enterEvent(event)
-    def leaveEvent(self,event):
-        self.animate_glow(0.0); super().leaveEvent(event)
+    def _hover_indicator(self, hovered):
+        hovered = hovered and self.isEnabled()
+        if self._indicator_hovered != hovered:
+            self._indicator_hovered = hovered
+            self.animate_glow(1.0 if hovered else 0.0)
+
+    def _clear_indicator_effects(self):
+        self._indicator_hovered = False
+        self.glow_anim.stop()
+        self.ripple_anim.stop()
+        if self._glow or self._ripple:
+            self._glow = self._ripple = 0.0
+            self.refresh_effect()
+
+    def hideEvent(self, event):
+        self._clear_indicator_effects()
+        super().hideEvent(event)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.EnabledChange and not self.isEnabled():
+            self._clear_indicator_effects()
+        super().changeEvent(event)
+
+    def enterEvent(self, event):
+        self._hover_indicator(self.hitButton(event.position().toPoint()))
+        super().enterEvent(event)
+
+    def mouseMoveEvent(self, event):
+        self._hover_indicator(self.hitButton(event.position().toPoint()))
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        self._hover_indicator(False)
+        super().leaveEvent(event)
+
     def paintEvent(self,event):
         super().paintEvent(event)
-        opt=QStyleOptionButton(); self.initStyleOption(opt); indicator=self.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator,opt,self)
+        indicator=self.indicator_rect()
         center=indicator.center()
         if self.isChecked():
             painter=QPainter(self)
@@ -1983,7 +2019,9 @@ class App(QWidget):
             target='reward' if self._reward_theme_available() else 'default'
         try:
             store.set_mode(target)
-        except Exception:
+        except (ValueError, OSError):
+            self.refresh_background_controls()
+            self.update_controller.toast(ui_text(self.lang,'背景设置未保存，请稍后重试。'))
             return
         if target=='reward':
             self.apply_theme(self._dark)
@@ -1998,7 +2036,9 @@ class App(QWidget):
             return
         try:
             stored=store.set_overlay(self.background_page,value)
-        except Exception:
+        except (ValueError, OSError):
+            self.refresh_background_controls()
+            self.update_controller.toast(ui_text(self.lang,'背景设置未保存，请稍后重试。'))
             return
         if self.background_layer and not self.background_layer.pixmap.isNull():
             self.background_layer.overlay=stored; self.background_layer.update()

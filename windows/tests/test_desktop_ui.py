@@ -6,7 +6,7 @@ import re
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -17,6 +17,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QScrollArea, QStyle, QStyleOptionButton, QWidget
 
 import download_pawchive_images as desktop
+from feature_dialogs import ScheduleDialog
 from post_picker import PostPicker
 
 
@@ -482,6 +483,8 @@ class DesktopUiTests(unittest.TestCase):
             self.app.processEvents()
             transitions = []
             card.toggled.connect(transitions.append)
+            QTest.mouseClick(dialog.checks[0], Qt.MouseButton.LeftButton, pos=QPoint(2, 2))
+            self.assertEqual(transitions, [], 'Checkbox padding must not select the enclosing card')
             QTest.mouseClick(card, Qt.MouseButton.LeftButton, pos=QPoint(card.width() // 2, 70))
             self.assertEqual(transitions, [False])
             self.assertNotIn(0, dialog.selected)
@@ -510,6 +513,68 @@ class DesktopUiTests(unittest.TestCase):
         with patch.object(PostPicker, 'exec', new=lambda dialog: QDialog.DialogCode.Rejected):
             self.assertIsNone(self.window.choose_titles(entries))
 
+    @patch('glass_ui.animations_enabled', return_value=False)
+    def test_checkbox_pointer_is_limited_to_indicator_in_main_window_and_schedule(self, _motion):
+        def exercise(check):
+            option = QStyleOptionButton()
+            check.initStyleOption(option)
+            rect = check.style().subElementRect(QStyle.SubElement.SE_CheckBoxIndicator, option, check)
+            center = rect.center()
+            label = QPoint(rect.right() + 20, center.y())
+            initial = check.isChecked()
+            toggles = []
+            check.toggled.connect(toggles.append)
+            # Address the window directly, even on a small high-DPI offscreen desktop.
+            host = check.window()
+            for miss in (label, QPoint(check.width() - 3, center.y()), QPoint(center.x(), rect.top() - 2)):
+                self.assertTrue(check.rect().contains(miss))
+                QTest.mouseMove(host.windowHandle(), check.mapTo(host, center))
+                self.assertEqual(check.getGlow(), 1.0)
+                QTest.mouseMove(host.windowHandle(), check.mapTo(host, miss))
+                self.assertEqual(check.getGlow(), 0.0)
+                QTest.mouseClick(check, Qt.MouseButton.LeftButton, pos=miss)
+            QTest.mousePress(check, Qt.MouseButton.LeftButton, pos=center)
+            QTest.mouseRelease(check, Qt.MouseButton.LeftButton, pos=label)
+            self.assertEqual(toggles, [])
+            QTest.mouseClick(check, Qt.MouseButton.LeftButton, pos=center)
+            self.assertEqual(toggles, [not initial])
+            QTest.keyClick(check, Qt.Key.Key_Space)
+            self.assertEqual(toggles, [not initial, initial])
+
+        exercise(self.window.title_check)
+        runtime = Mock()
+        runtime.store.list_schedules.return_value = []
+        schedule = ScheduleDialog(self.window, runtime)
+        try:
+            schedule.show()
+            self.app.processEvents()
+            exercise(schedule.by_title)
+        finally:
+            schedule.close()
+            schedule.deleteLater()
+
+    def test_checkbox_overlay_repaints_cleanly_and_hides_when_idle(self):
+        window = self.window
+        check = window.title_check
+        check.setGlow(1)
+        layer = window._control_glow_overlay
+        self.assertTrue(layer.isVisible())
+        self.assertTrue(layer.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents))
+        self.assertFalse(layer.testAttribute(Qt.WidgetAttribute.WA_NoSystemBackground))
+        self.assertFalse(layer.testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground))
+        check.setGlow(0)
+        self.assertTrue(layer.isHidden())
+        check.setRipple(.5)
+        self.assertTrue(layer.isVisible())
+        check.setEnabled(False)
+        self.assertTrue(layer.isHidden())
+        self.assertEqual(check.getRipple(), 0.0)
+        check.setEnabled(True)
+        check.setGlow(1)
+        check.hide()
+        self.assertTrue(layer.isHidden())
+        self.assertEqual(check.getGlow(), 0.0)
+
     def test_checkbox_glow_paints_beyond_both_indicator_edges_without_left_cutoff(self):
         w=self.window
         for check in (w.title_check,w.select_posts_check,w.default_path_check):
@@ -521,8 +586,9 @@ class DesktopUiTests(unittest.TestCase):
             check.setGlow(1); self.app.processEvents(); after=w.grab().toImage()
             changes=[]
             for offset in (-17,17):
-                old=before.pixelColor(center.x()+offset,center.y())
-                new=after.pixelColor(center.x()+offset,center.y())
+                sample = (center + QPoint(offset, 0)) * before.devicePixelRatio()
+                old=before.pixelColor(sample)
+                new=after.pixelColor(sample)
                 changes.append(sum(abs(a-b) for a,b in zip(old.getRgb()[:3],new.getRgb()[:3])))
             self.assertGreater(min(changes),2,str(changes))
             self.assertLess(abs(changes[0]-changes[1]),12,str(changes))
