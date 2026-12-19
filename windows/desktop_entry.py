@@ -49,6 +49,8 @@ def run(window_class,argv=None):
     _set_windows_app_user_model_id()
     app=QApplication(sys.argv[:1]); app.setApplicationName('PawchiveDownloader'); app.setApplicationDisplayName('XphOS')
     from ui_i18n import install_qt_language
+    from gui_gc import install_gui_gc
+    gc_guard = install_gui_gc(app)
     # Keep Chinese glyph fallback and dialog metrics stable across Windows
     # locale/DPI combinations. Individual dialogs may still override sizes
     # for headings, but their body text now shares one predictable base font.
@@ -124,3 +126,4 @@ def run(window_class,argv=None):
         if fault_log is not None:
             faulthandler.disable()
             fault_log.close()
+        gc_guard.close()

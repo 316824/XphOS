@@ -140,6 +140,12 @@ def icon(kind, color='#94afff', size=20):
             painter.drawRoundedRect(QRectF(3, 4, 18, 12), 1.6, 1.6)
             line(12, 16, 12, 20)
             line(8, 20, 16, 20)
+        elif kind == 'acrylic':
+            painter.drawRoundedRect(QRectF(3, 3, 18, 18), 3, 3)
+            # Three progressively shorter translucent-material glints.
+            line(7, 10, 10, 7)
+            line(7, 16, 16, 7)
+            line(14, 17, 17, 14)
         else:
             raise ValueError(f'Unknown desktop icon: {kind}')
         painter.drawPath(path)

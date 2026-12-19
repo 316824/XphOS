@@ -9,7 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PySide6.QtCore import QCoreApplication, QEvent, QSettings
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QSettings
 from PySide6.QtGui import QFontDatabase
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -79,6 +79,26 @@ class WindowModeTests(unittest.TestCase):
             self.window.showNormal()
             self.app.processEvents()
             self.assertTrue(self.window.layout_button.isEnabled())
+
+    def test_earned_star_stays_clear_of_toolbar_and_badge_while_switching_layouts(self):
+        window = self.window
+        star = window._directory_companion.cat
+        star.present('star')
+        for portrait, width in ((True, 640), (True, 820), (False, 900), (False, 1180)):
+            with self.subTest(portrait=portrait, width=width):
+                window.set_layout_mode(portrait)
+                window.resize(width, 740)
+                window.reward_badge.setText('✦ 初见画师 · 第一束灵感')
+                window.background_controls.show()
+                window.artist_cards_button.set_archive_state(16, True)
+                self.app.processEvents()
+                self.assertTrue(star.isVisible())
+                self.assertTrue(window.header_layout.geometry().contains(star.geometry()))
+                for widget in (window.heading, window.reward_badge, window.artist_cards_button,
+                               window.tools_button, window.layout_button, window.language):
+                    position = widget.mapTo(window, QPoint())
+                    self.assertFalse(star.geometry().intersects(widget.rect().translated(position)),
+                                     widget.objectName() or type(widget).__name__)
 
     def test_portrait_blocks_buttons_methods_and_native_expansion(self):
         self.window.set_layout_mode(True)

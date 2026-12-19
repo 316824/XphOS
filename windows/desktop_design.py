@@ -1015,7 +1015,11 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     brand = QVBoxLayout()
     brand.setSpacing(0)
     w.heading = text_label('XphOS', 'brand')
-    brand.addWidget(w.heading)
+    w.title_row = QHBoxLayout()
+    w.title_row.setSpacing(6)
+    w.title_row.addWidget(w.heading)
+    w.title_row.addStretch()
+    brand.addLayout(w.title_row)
     w.edition = text_label('DESKTOP  /  1.6 PREVIEW', 'edition')
     brand.addWidget(w.edition)
     identity.addLayout(brand,1)
@@ -1092,6 +1096,13 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     header.addWidget(w.background_controls)
     w.theme = ThemeSwitch(w.apply_theme)
     header.addWidget(w.theme)
+    w.acrylic_button = QPushButton()
+    w.acrylic_button.setObjectName('toolButton')
+    w.acrylic_button.setFixedSize(40, 40)
+    w.acrylic_button.setCheckable(True)
+    w.acrylic_button.setEnabled(False)
+    w.acrylic_button.setIconSize(QSize(18, 18))
+    header.addWidget(w.acrylic_button)
     w.clear_cache = QPushButton()
     w.clear_cache.setObjectName('toolButton')
     w.clear_cache.setFixedSize(40, 40)
@@ -1609,6 +1620,7 @@ def apply_style(w, dark, skin='default'):
     w.setStyleSheet(f'''
         QWidget {{background:transparent;color:{p['text']};font-family:"Segoe UI","Microsoft YaHei UI";font-size:14px;}}
         QWidget#appRoot,QDialog {{background:{p['bg']};}}
+        QWidget#appRoot[acrylicBackground="true"] {{background:#000000;}}
         QLabel {{background:transparent;border:0;padding:0;}}
         QLabel#brand {{font-family:Georgia,"Palatino Linotype";font-size:27px;font-weight:600;letter-spacing:.3px;}}
         QLabel#muted {{color:{p['muted']};font-size:12px;}}

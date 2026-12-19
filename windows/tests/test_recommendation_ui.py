@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock,patch
 
 os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -158,6 +158,7 @@ class RecommendationUiTests(unittest.TestCase):
                 self.assertEqual('关闭',dialog.windowTitle(),'User content must not be translated')
                 self.assertEqual(popular._copy(language,'post'),dialog.download.text())
                 self.assertEqual(popular._copy(language,'creator'),dialog.creator.text())
+                self.assertEqual(popular._copy(language,'creator_browser'),dialog.creator_browser.text())
                 self.assertEqual(popular._copy(language,'attachments'),dialog.attachments.text())
                 dialog._worker.result.emit([],[{'url':'https://file.pawchive.pw/attach','name':'file.zip'}],'')
                 dialog._worker.finish()
@@ -166,6 +167,65 @@ class RecommendationUiTests(unittest.TestCase):
                 self.assertNotIn('incomplete_attachment',dialog.status.text())
                 self.assertIn('user-name.zip',dialog.status.text())
                 self.assertIn(popular._copy(language,'incomplete_attachment'),dialog.status.text())
+
+    def test_creator_waits_for_a_successful_completed_read_and_can_retry(self):
+        data={'url':'https://pawchive.pw/patreon/user/123/post/4'}
+        scan=Mock()
+        with patch.object(popular,'PostAssetsWorker',ManualAssets):
+            dialog=popular.PostPreviewDialog(None,data,on_profile=scan)
+            self.dialogs.append(dialog)
+            first_worker=dialog._worker
+            self.assertFalse(dialog.creator.isEnabled())
+            dialog.creator.click()
+            dialog._dispatch('profile')
+            scan.assert_not_called()
+            first_worker.result.emit([],[],'timeout')
+            first_worker.finish()
+            self.assertFalse(dialog.creator.isEnabled())
+            self.assertFalse(dialog.retry_assets.isHidden())
+            self.assertEqual(popular._copy(dialog.lang,'read_failed'),dialog.status.text())
+
+            dialog.retry_assets.click()
+            reader=dialog._worker
+            self.assertIsNot(reader,first_worker)
+            self.assertTrue(dialog.retry_assets.isHidden())
+            self.assertFalse(dialog.creator.isEnabled())
+            reader.result.emit([],[],'')
+            self.assertFalse(dialog.creator.isEnabled())
+            reader.finish()
+            self.assertTrue(dialog.creator.isEnabled())
+            dialog.creator.click()
+            scan.assert_called_once_with(data)
+
+    def test_open_in_browser_uses_the_matching_profile_during_read_and_leaves_preview_open(self):
+        data={'url':'https://pawchive.pw/patreon/user/123/post/4?sort=1#about','artist_id':'999'}
+        with patch.object(popular,'PostAssetsWorker',ManualAssets), \
+                patch.object(popular.QDesktopServices,'openUrl',return_value=True) as open_url:
+            dialog=popular.PostPreviewDialog(None,data)
+            self.dialogs.append(dialog)
+            self.assertFalse(dialog.creator.isEnabled())
+            self.assertTrue(dialog.creator_browser.isEnabled())
+            dialog.creator_browser.click()
+            open_url.assert_called_once()
+            self.assertEqual('https://pawchive.pw/patreon/user/123',open_url.call_args.args[0].toString())
+            self.assertFalse(dialog._closed)
+            self.assertTrue(dialog._worker.running)
+
+    def test_invalid_creator_link_disables_both_actions(self):
+        data={'url':'https://pawchive.pw.example/fanbox/user/123/post/4','artist_id':'123'}
+        with patch.object(popular,'PostAssetsWorker',ManualAssets), \
+                patch.object(popular.QDesktopServices,'openUrl') as open_url:
+            dialog=popular.PostPreviewDialog(None,data,on_profile=Mock())
+            self.dialogs.append(dialog)
+            worker=dialog._worker
+            worker.result.emit([],[],'')
+            worker.finish()
+            self.assertFalse(dialog.creator.isEnabled())
+            self.assertFalse(dialog.creator_browser.isEnabled())
+            dialog._dispatch('profile')
+            dialog._open_creator_profile()
+            dialog.on_profile.assert_not_called()
+            open_url.assert_not_called()
 
     def test_attachment_folder_picker_is_non_native_and_uses_the_preview_language(self):
         with patch.object(popular,'PostAssetsWorker',ManualAssets):

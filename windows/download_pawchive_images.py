@@ -567,6 +567,9 @@ class ParticleOverlay(QWidget):
         p=QPainter(self)
         try:
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            header = self.host.header_layout.geometry()
+            if header.isValid():
+                p.setClipRect(self.rect().adjusted(0, header.bottom() + 1, 0, 0))
             for dot in self.host.particles:
                 alpha=max(0,int(220*dot.life/dot.max)); c=QColor.fromHsv(dot.hue,220 if dot.click else 150,255,alpha)
                 p.setPen(Qt.PenStyle.NoPen); p.setBrush(c); p.drawEllipse(QPointF(dot.x,dot.y),dot.size,dot.size)
@@ -1811,6 +1814,8 @@ class App(QWidget):
             current_version='v1.5',manual_button=self.check_updates_button,
             delay_ms=None if QApplication.platformName()=='offscreen' else 1800)
         install_window_chrome(self, title=TEXT[self.lang]['title'])
+        from acrylic_background import AcrylicBackground
+        self.acrylic_background = AcrylicBackground(self)
         self.background_layer=BackgroundLayer(self)
         self.background_layer.setGeometry(self.rect())
         self.background_layer.show(); self.background_layer.lower()
@@ -1989,6 +1994,9 @@ class App(QWidget):
             return False
 
     def refresh_background_controls(self):
+        acrylic=getattr(self,'acrylic_background',None)
+        if acrylic is not None:
+            acrylic.refresh()
         controls=getattr(self,'background_controls',None)
         switch=getattr(self,'background_mode_switch',None)
         slider=getattr(self,'background_opacity',None)
@@ -4174,7 +4182,8 @@ class App(QWidget):
         if main_input and event.type()==event.Type.MouseMove:
             gp=event.globalPosition().toPoint(); local=self.mapFromGlobal(gp)
             dx=local.x()-self._last_particle.x(); dy=local.y()-self._last_particle.y()
-            if self.rect().contains(local) and random.random()<.24 and abs(dx)+abs(dy)>8 and len(self.particles)<100:
+            if (self.rect().contains(local) and not self.header_layout.geometry().contains(local)
+                    and random.random()<.24 and abs(dx)+abs(dy)>8 and len(self.particles)<100):
                 self.particles.append(Particle(local.x(),local.y())); self._last_particle=QPointF(local)
                 if not self.fx.isActive(): self.fx.start(16)
         elif main_input and event.type()==event.Type.MouseButtonPress:
@@ -4186,7 +4195,8 @@ class App(QWidget):
                 return True
             credit_local=self.credit.mapFromGlobal(gp)
             credit_character_hit=self.credit.character_at(credit_local.x(),credit_local.y()) is not None
-            if self.rect().contains(local) and not credit_character_hit:
+            if (self.rect().contains(local) and not credit_character_hit
+                    and not self.header_layout.geometry().contains(local)):
                 for _ in range(min(9, max(0, 100-len(self.particles)))): self.particles.append(Particle(local.x(),local.y(),True))
                 if self.particles and not self.fx.isActive(): self.fx.start(16)
         return super().eventFilter(obj,event)

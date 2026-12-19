@@ -1,7 +1,7 @@
 """Login operations kept off the GUI thread; errors never include credentials."""
 from __future__ import annotations
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QThread, Signal, Slot
 
 from .pixiv_client import PixivClient
 from .session import has_login_cookie, read_browser_pixiv_cookies, session_user_id
@@ -63,13 +63,14 @@ class LoginTaskDialogMixin:
     _pending_result = None
 
     def start_task(self, worker):
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker is not None:
             return False
         self._worker = worker
         worker.finished.connect(self._task_finished)
         worker.start()
         return True
 
+    @Slot()
     def _task_finished(self):
         worker, self._worker = self._worker, None
         if worker is not None:
@@ -80,7 +81,7 @@ class LoginTaskDialogMixin:
             self.done(result)
 
     def done(self, result):
-        if self._worker is not None and self._worker.isRunning():
+        if self._worker is not None:
             self._pending_result = result
             self.status.setText("正在结束登录检测，请稍候…")
             return

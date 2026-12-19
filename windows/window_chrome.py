@@ -250,6 +250,12 @@ def _sync_chrome_layout(window):
 
 def _apply_round_mask(window: QWidget, radius=13):
     """Clip the frameless surface so all four corners are actually rounded."""
+    if window.property('acrylicBackground'):
+        # DWM needs the rectangular window surface to draw its own material
+        # and corners. An explicit Win32 window region can suppress both.
+        if not window.mask().isEmpty():
+            window.clearMask()
+        return
     if window.width() <= 0 or window.height() <= 0:
         return
     rect = QRect(0, 0, window.width(), window.height())

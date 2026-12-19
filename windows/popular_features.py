@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QGridLayout, QHBoxLayo
     QVBoxLayout, QFileDialog, QWidget, QGraphicsOpacityEffect, QGraphicsScene,
     QGraphicsView)
 from feature_text import LANGUAGES
+from link_utils import parse_url
 from ui_i18n import localize_dialog, t
 
 
@@ -45,6 +46,9 @@ _COPY={
     'reading':('正在读取图集内容…','正在讀取圖集內容…','Reading collection contents…','コレクションを読み込み中…'),
     'post':('下载此图集','下載此圖集','Download collection','このコレクションをダウンロード'),
     'creator':('搜寻画师全部图集','搜尋畫師全部圖集','Find all artist collections','作家の全コレクションを検索'),
+    'creator_browser':('浏览器打开画师主页','瀏覽器開啟畫師主頁','Open artist page in browser','作家ページをブラウザーで開く'),
+    'creator_browser_failed':('无法打开浏览器','無法開啟瀏覽器','Could not open the browser','ブラウザーを開けませんでした'),
+    'retry_read':('重新读取','重新讀取','Retry loading','再読み込み'),
     'attachments':('附件下载','附件下載','Download attachments','添付ファイルをダウンロード'),
     'read_failed':('图集读取失败，请稍后重试','圖集讀取失敗，請稍後重試','Could not read the collection. Please try again later.','コレクションを読み込めません。後で再試行してください。'),
     'images':('共 {count} 张图片','共 {count} 張圖片','{count} images','画像 {count} 枚'),
@@ -727,6 +731,10 @@ class PostPreviewDialog(_WorkerDialog):
         self._temp = Path(tempfile.mkdtemp(prefix='pawchive_preview_')).resolve()
         with _PREVIEW_LOCK: _ACTIVE_PREVIEWS.add(self._temp)
         self._images, self._attachments = [], []
+        self._assets_loaded = False
+        self._worker = None
+        link = parse_url(self.data.get('url'))
+        self._creator_profile = link.profile_url if link else None
         self._thumb_requested, self._image_queue, self._image_active = set(), deque(), {}
         self._full_requested, self._full_cache = {}, {}
         # Owned timers cannot keep a Python bound method alive after Qt has
@@ -736,30 +744,59 @@ class PostPreviewDialog(_WorkerDialog):
         layout = QVBoxLayout(self)
         heading=QLabel(str(data.get('title') or _copy(self.lang,'preview')))
         heading.setTextFormat(Qt.TextFormat.PlainText); heading.setWordWrap(True); layout.addWidget(heading)
-        self.status = QLabel(_copy(self.lang,'reading')); layout.addWidget(self.status)
+        status_row = QHBoxLayout()
+        self.status = QLabel(_copy(self.lang,'reading'))
+        self.status.setWordWrap(True)
+        status_row.addWidget(self.status, 1)
+        self.retry_assets = QPushButton(_copy(self.lang,'retry_read'))
+        self.retry_assets.hide()
+        self.retry_assets.clicked.connect(self._read_assets)
+        status_row.addWidget(self.retry_assets)
+        layout.addLayout(status_row)
         self.list = QListWidget(); self.list.setIconSize(QSize(150, 120)); self.list.itemClicked.connect(self._download_full)
         self.list.viewport().installEventFilter(self)
         self.list.verticalScrollBar().valueChanged.connect(self._load_visible)
         layout.addWidget(self.list, 1)
+        artist_buttons = QHBoxLayout()
+        self.creator = QPushButton(_copy(self.lang,'creator'))
+        self.creator.setEnabled(False)
+        self.creator_browser = QPushButton(_copy(self.lang,'creator_browser'))
+        self.creator_browser.setEnabled(bool(self._creator_profile))
+        self.creator_browser.clicked.connect(self._open_creator_profile)
+        artist_buttons.addWidget(self.creator)
+        artist_buttons.addWidget(self.creator_browser)
+        artist_buttons.addStretch(1)
+        layout.addLayout(artist_buttons)
         buttons = QHBoxLayout()
-        self.download = QPushButton(_copy(self.lang,'post')); self.creator = QPushButton(_copy(self.lang,'creator'))
+        self.download = QPushButton(_copy(self.lang,'post'))
         self.attachments = QPushButton(_copy(self.lang,'attachments')); self.attachments.hide(); close = QPushButton(t(self.lang,'关闭'))
-        for button in (self.download, self.creator, self.attachments): buttons.addWidget(button)
+        for button in (self.download, self.attachments): buttons.addWidget(button)
         buttons.addStretch(1); buttons.addWidget(close); layout.addLayout(buttons)
         self.download.clicked.connect(lambda: self._dispatch('post')); self.creator.clicked.connect(lambda: self._dispatch('profile'))
         self.attachments.clicked.connect(self._open_attachment); close.clicked.connect(self.accept)
-        self._worker = PostAssetsWorker(data.get('url', ''))
+        self._read_assets()
+
+    @Slot()
+    def _read_assets(self):
+        if self._closed or self._worker is not None or self._assets_loaded:
+            return
+        self.retry_assets.hide()
+        self.status.setText(_copy(self.lang,'reading'))
+        self.creator.setToolTip(self.status.text())
+        self._worker = PostAssetsWorker(self.data.get('url', ''))
         self._worker.result.connect(self._assets_ready); self._track(self._worker)
 
     @Slot(object, object, str)
     def _assets_ready(self, images, attachments, error):
-        if self._closed or self._closing_result is not None: return
-        self._images, self._attachments = list(images or []), list(attachments or [])
+        if self._closed or self._closing_result is not None or self._assets_loaded:
+            return
         if error:
             self.status.setText(_copy(self.lang,'read_failed')); return
-        self.status.setText(_copy(self.lang,'images',count=len(images)) + (_copy(self.lang,'attachment_count',count=len(attachments)) if attachments else ''))
-        self.attachments.setVisible(bool(attachments))
-        for index, image in enumerate(images):
+        self._assets_loaded = True
+        self._images, self._attachments = list(images or []), list(attachments or [])
+        self.status.setText(_copy(self.lang,'images',count=len(self._images)) + (_copy(self.lang,'attachment_count',count=len(self._attachments)) if self._attachments else ''))
+        self.attachments.setVisible(bool(self._attachments))
+        for index, image in enumerate(self._images):
             item = QListWidgetItem(image.get('name', f'image_{index+1}'))
             item.setData(Qt.ItemDataRole.UserRole, image); item.setSizeHint(QSize(180, 135)); self.list.addItem(item)
         if self.isVisible(): self._load_visible()
@@ -822,6 +859,12 @@ class PostPreviewDialog(_WorkerDialog):
                 if (item.data(Qt.ItemDataRole.UserRole) or {}).get('thumb_url') == url: item.setIcon(icon)
 
     def _after_worker_finished(self, worker):
+        if worker is self._worker:
+            self._worker = None
+            if not self._closed:
+                self.creator.setEnabled(self._assets_loaded and bool(self._creator_profile))
+                self.creator.setToolTip('' if self._assets_loaded else _copy(self.lang,'read_failed'))
+                self.retry_assets.setVisible(not self._assets_loaded)
         self._image_active.pop(worker, None); self._pump_images()
 
     def _download_full(self, item):
@@ -844,8 +887,16 @@ class PostPreviewDialog(_WorkerDialog):
         viewer.exec(); viewer.deleteLater()
 
     def _dispatch(self, kind):
+        if kind == 'profile' and not self.creator.isEnabled():
+            return
         callback = self.on_post if kind == 'post' else self.on_profile
         if callable(callback): self._close_and_dispatch(callback, self.data)
+
+    @Slot()
+    def _open_creator_profile(self):
+        if not self._closed and self._creator_profile:
+            if not QDesktopServices.openUrl(QUrl(self._creator_profile)):
+                self.status.setText(_copy(self.lang,'creator_browser_failed'))
 
     def _open_external_attachment(self, item):
         url = _external_url(item.get('url'))

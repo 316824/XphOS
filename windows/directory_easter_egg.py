@@ -309,6 +309,11 @@ class DirectoryCompanion(QObject):
         self.generation=0;self.state='idle';self._closed=False;self._capture=None;self._verification=None
         self._probe_generation=0;self._selected='';self._recovered={}
         self.cat=Companion(window);self.bubble=Bubble(window);self.effect=PixelFall(window)
+        title_row = getattr(window, 'title_row', None)
+        self._companion_in_header = title_row is not None
+        if title_row is not None:
+            title_row.insertWidget(1, self.cat, 0, Qt.AlignmentFlag.AlignVCenter)
+            self.cat.installEventFilter(self)
         self.cat.clicked.connect(self._companion_clicked);self.cat.hidden.connect(self._star_hidden)
         self.bubble.clicked.connect(self._bubble_clicked);self.bubble.typed.connect(self._typed)
         self.effect.finished.connect(self._effect_finished)
@@ -337,6 +342,8 @@ class DirectoryCompanion(QObject):
         window=self._window()
         if self._closed or window is None:return False
         if watched is window and event.type() in (QEvent.Type.Resize,QEvent.Type.LayoutRequest,QEvent.Type.Show):self.reposition()
+        if watched is self.cat and event.type() == QEvent.Type.Move:
+            self.reposition()
         if watched is window and event.type() in (QEvent.Type.Hide,QEvent.Type.WindowStateChange):
             if not window.isVisible() or window.isMinimized():self.cat._paint_timer.stop()
             elif self.cat.isVisible():self.cat._paint_timer.start()
@@ -347,9 +354,10 @@ class DirectoryCompanion(QObject):
     def reposition(self):
         window=self._window()
         if window is None:return
-        heading=getattr(window,'heading',None)
-        point=heading.mapTo(window,QPoint(0,heading.height()+1)) if heading is not None else QPoint(76,92)
-        self.cat.move(max(12,min(point.x(),window.width()-52)),max(10,min(point.y(),window.height()-52)))
+        if not self._companion_in_header:
+            heading=getattr(window,'heading',None)
+            point=heading.mapTo(window,QPoint(0,heading.height()+1)) if heading is not None else QPoint(76,92)
+            self.cat.move(max(12,min(point.x(),window.width()-52)),max(10,min(point.y(),window.height()-52)))
         self.bubble.move(max(12,min(self.cat.x()+48,window.width()-self.bubble.width()-14)),min(self.cat.y()+32,max(0,window.height()-self.bubble.height()-14)))
         self.effect.setGeometry(window.rect());self.cat.raise_();self.bubble.raise_()
         if self.effect.isVisible():self.effect.raise_()

@@ -2,7 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QDateTime, QLocale, Qt, QPropertyAnimation, QEasingCurve, QTimer, QRect, QSignalBlocker
+from PySide6.QtCore import QDate, QDateTime, QLocale, Qt, QPropertyAnimation, QEasingCurve, QTimer, QRect, QSignalBlocker, QSize
 from PySide6.QtGui import QColor, QPalette, QTextCharFormat, QPixmap, QIcon
 from glass_ui import GlassDialog
 from PySide6.QtWidgets import (QApplication, QCalendarWidget, QCheckBox, QComboBox,
@@ -723,7 +723,7 @@ class ArtistCardsDialog(GlassDialog):
         heading_row=QHBoxLayout();heading_row.addWidget(heading,1)
         self.total_label=label('');self.total_label.setWordWrap(False)
         heading_row.addWidget(self.total_label);layout.addLayout(heading_row)
-        self.cards = QListWidget(); self.cards.setIconSize(QPixmap(64, 64).size())
+        self.cards = QListWidget(self); self.cards.setIconSize(QSize(64, 64))
         # Custom rows own their spacing; inherited delegate padding would
         # subtract another 18 pixels from their usable height on Windows.
         self.cards.setObjectName('artistCardsList')

@@ -56,6 +56,9 @@ def network_cookie(cookie, default_domain=""):
 class PixivWebLoginDialog(LoginTaskDialogMixin, GlassDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
+        # Chromium's composited view must not be rendered through a nested
+        # QWidget graphics effect. Retain the position transition.
+        self.setProperty('glassOpacityDisabled', True)
         self.client = None
         self.user_id = ""
         self.cookies = RequestsCookieJar()
@@ -156,13 +159,13 @@ class PixivWebLoginDialog(LoginTaskDialogMixin, GlassDialog):
             self.status.setText("请在官方页面完成登录；成功后会自动同步，也可点击“重新检测”。")
 
     def detect_login(self):
-        if self._closed or (self._worker is not None and self._worker.isRunning()):
+        if self._closed or self._worker is not None:
             return
         self.profile.cookieStore().loadAllCookies()
-        QTimer.singleShot(450, self._detect_login_after_refresh)
+        QTimer.singleShot(450, self, self._detect_login_after_refresh)
 
     def _detect_login_after_refresh(self):
-        if self._closed or (self._worker is not None and self._worker.isRunning()):
+        if self._closed or self._worker is not None:
             return
         if not has_login_cookie(self.cookies):
             self.status.setText(
@@ -174,7 +177,7 @@ class PixivWebLoginDialog(LoginTaskDialogMixin, GlassDialog):
         self.page.toHtml(self._start_login_worker)
 
     def _start_login_worker(self, page_html):
-        if self._closed or (self._worker is not None and self._worker.isRunning()):
+        if self._closed or self._worker is not None:
             return
         jar = RequestsCookieJar()
         for cookie in self.cookies:
