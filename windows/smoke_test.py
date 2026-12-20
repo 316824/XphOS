@@ -254,6 +254,33 @@ def check_interactive_surfaces(app, window, state, directory):
     finally:
         calendar.deleteLater()
 
+    from star_keepsake import CAT_IDS, COUNT
+    from directory_easter_egg import EARNED
+    companion = window._directory_companion
+    window.settings.setValue(EARNED, True)
+    companion.cat.present('star')
+    companion.cat.clicked.emit()
+    if (companion.cat.kind != 'keepsake' or companion.cat.cat_id not in CAT_IDS
+            or any(pixmap.isNull() for pixmap in companion.cat.motion.pixmaps.values())):
+        raise RuntimeError('Bundled keepsake transformation or original icons are unavailable.')
+    for _ in range(10):
+        companion.cat.clicked.emit()
+    companion.flush()
+    if window.settings.value(COUNT, type=int) != 10 or not companion.keepsake.first_date:
+        raise RuntimeError('Keepsake counter and first date were not saved.')
+    from download_performance import create_performance_dialog
+    settings_dialog = create_performance_dialog(window)
+    try:
+        from PySide6.QtWidgets import QSpinBox, QDoubleSpinBox
+        count = settings_dialog.findChild(QSpinBox,'maxAlbumWorkers')
+        delay = settings_dialog.findChild(QDoubleSpinBox,'pixivPoliteDelay')
+        if (count.minimum(), count.maximum(), count.value()) != (1,10,5):
+            raise RuntimeError('Invalid bundled album concurrency setting.')
+        if (delay.minimum(), delay.maximum(), delay.value()) != (.2,2.,.35):
+            raise RuntimeError('Invalid bundled Pixiv request delay setting.')
+    finally:
+        settings_dialog.deleteLater()
+
 
 def run(window_class, output):
     if os.name == 'nt':
@@ -435,6 +462,8 @@ def run(window_class, output):
                     'single accepted folder result with application motion installed',
                     'background settings modal open and early dismissal',
                     'stable calendar size and clean transition cancellation',
+                    'bundled keepsake icons, transformation, dialogue and persisted counter',
+                    'download performance preference bounds and defaults',
                     'QtCore/QtGui/QtWidgets import', 'native GUI startup',
                     'bundled icon', 'input validation', 'language switching',
                     'theme switching', 'rainbow progress painting',
