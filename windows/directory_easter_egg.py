@@ -7,6 +7,7 @@ read, on daemon workers. Qt signals deliver results to the owning window.
 from __future__ import annotations
 
 from functools import wraps
+from collections import deque
 import hashlib
 import html
 import math
@@ -19,8 +20,11 @@ import time
 import weakref
 
 from PySide6.QtCore import QObject,QEvent,QPoint,QPointF,QRectF,Qt,QTimer,Signal,Slot
-from PySide6.QtGui import QColor,QConicalGradient,QFont,QIcon,QPainter,QPainterPath,QPen,QPixmap,QTextDocument
-from PySide6.QtWidgets import QApplication,QFileDialog,QWidget
+from PySide6.QtGui import QColor,QFont,QIcon,QPainter,QPainterPath,QPen,QPixmap,QTextDocument
+from PySide6.QtWidgets import QApplication,QFileDialog,QWidget,QLabel,QPushButton,QVBoxLayout
+from glass_ui import GlassDialog, animations_enabled
+from star_animations import KeepsakeMotion
+from star_keepsake import StarKeepsake, CAT_NAMES
 
 EARNED='easterEgg/directory/star_earned'
 SEEN='easterEgg/directory/star_bubble_seen'
@@ -164,6 +168,13 @@ class Bubble(QWidget):
         self.face,self.body=face,body;self.count=0;self.opacity=0.;self._goal=1.
         self.setFixedWidth(max(160,width));self._render();self.show();self.raise_()
         self._fade.start(20);self._timer.start(48)
+    def present_full(self,body,width=450):
+        """Show a complete keepsake line immediately, with bounded fade."""
+        self._timer.stop();self._fade.stop()
+        self.face='';self.body=body;self.count=len(body);self._goal=1.
+        self.opacity=0. if animations_enabled(self) else 1.
+        self.setFixedWidth(max(160,width));self._render();self.show();self.raise_()
+        if self.opacity<1.:self._fade.start(20)
     def _render(self):
         text=self.face+self.body;visible=text[:self.count]
         face=html.escape(visible[:len(self.face)]);body=html.escape(visible[len(self.face):])
@@ -201,6 +212,7 @@ class Bubble(QWidget):
 class Companion(QWidget):
     clicked=Signal()
     hidden=Signal(bool)
+    card_requested=Signal()
     def __init__(self,parent):
         super().__init__(parent);self.setFixedSize(42,42);self.setMouseTracking(True);self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor);self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -208,24 +220,42 @@ class Companion(QWidget):
         self.star_hidden=False;self.ignore_until=0.;self._pressed=False;self._long=False
         self._press_timer=QTimer(self);self._press_timer.setSingleShot(True);self._press_timer.setInterval(3000);self._press_timer.timeout.connect(self._long_press)
         self._paint_timer=QTimer(self);self._paint_timer.setInterval(33);self._paint_timer.timeout.connect(self._tick)
+        self.motion=KeepsakeMotion(self);self.cat_id=None
         icon=Path(getattr(sys,'_MEIPASS',Path(__file__).resolve().parent))/'neko.ico'
         self.pixmap=QIcon(str(icon)).pixmap(40,40);self.hide()
     def present(self,kind,hidden=False):
+        size=42 if kind=='cat' else 52
+        self.setFixedSize(size,size)
         self.kind=kind;self.star_hidden=bool(hidden);self.opacity=0.;self._goal=0. if hidden else 1.
         self.ignore_until=time.monotonic()+5 if hidden else 0.;self.show();self.raise_();self._paint_timer.start()
+    def present_keepsake(self,cat_id):
+        self.cat_id=cat_id;self.kind='keepsake';self.star_hidden=False
+        self.setFixedSize(52,52);self.opacity=1.;self._goal=1.
+        self._paint_timer.stop();self.show();self.raise_()
+        self.motion.set_hovered(self._hover);self.update()
     def fade_out(self):self._goal=0.;self._paint_timer.start()
     def _tick(self):
         speed=.045 if self._goal else -.06
-        self.opacity=max(0.,min(1.,self.opacity+speed));self.angle=(self.angle+(22 if self._hover else .8))%360
+        self.opacity=max(0.,min(1.,self.opacity+speed))
+        if self.kind=='star':self.angle=(self.angle+.8)%360
         self.update()
         if self.kind=='cat' and self.opacity==0. and not self._goal:self.hide()
+        elif self.kind!='star' and self.opacity==self._goal:self._paint_timer.stop()
     def hideEvent(self,event):self._paint_timer.stop();self._press_timer.stop();super().hideEvent(event)
-    def showEvent(self,event):self._paint_timer.start();super().showEvent(event)
+    def showEvent(self,event):
+        if self.kind!='keepsake':self._paint_timer.start()
+        super().showEvent(event)
     def _reveal(self):
         if self.kind=='star' and self.star_hidden and time.monotonic()>=self.ignore_until and not self._pressed:
             self.star_hidden=False;self._goal=1.;self.hidden.emit(False)
-    def enterEvent(self,event):self._hover=True;self._reveal();super().enterEvent(event)
-    def leaveEvent(self,event):self._hover=False;super().leaveEvent(event)
+    def enterEvent(self,event):
+        self._hover=True;self._reveal()
+        if self.kind=='keepsake':self.motion.set_hovered(True)
+        super().enterEvent(event)
+    def leaveEvent(self,event):
+        self._hover=False
+        if self.kind=='keepsake':self.motion.set_hovered(False)
+        super().leaveEvent(event)
     def mouseMoveEvent(self,event):self._reveal();super().mouseMoveEvent(event)
     def mousePressEvent(self,event):
         if event.button()==Qt.MouseButton.LeftButton:
@@ -241,24 +271,23 @@ class Companion(QWidget):
             self._press_timer.stop();self._pressed=False
             if not self._long and not self.star_hidden:self.clicked.emit()
             event.accept()
+        elif event.button()==Qt.MouseButton.RightButton and self.kind=='keepsake':
+            self.card_requested.emit();event.accept()
         else:super().mouseReleaseEvent(event)
+    def _settle_motion(self):
+        self.motion.settle()
+        if self.kind=='keepsake':self.opacity=1.
+        self.update()
     def paintEvent(self,event):
-        painter=QPainter(self);painter.setRenderHint(QPainter.RenderHint.Antialiasing);painter.setOpacity(self.opacity)
+        painter=QPainter(self);painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         if self.kind=='cat':
+            painter.setOpacity(self.opacity)
             if not self.pixmap.isNull():painter.drawPixmap(1,1,40,40,self.pixmap)
             else:
                 painter.setPen(QColor('#b5c8ff'));painter.setFont(QFont('Comic Sans MS',17));painter.drawText(self.rect(),Qt.AlignmentFlag.AlignCenter,'ฅ')
         else:
-            painter.translate(21,21);painter.rotate(self.angle if self._hover else 0)
-            path=QPainterPath()
-            for index in range(10):
-                angle=index*math.pi/5-math.pi/2;radius=16 if index%2==0 else 7
-                point=QPointF(math.cos(angle)*radius,math.sin(angle)*radius)
-                if index:path.lineTo(point)
-                else:path.moveTo(point)
-            path.closeSubpath();gradient=QConicalGradient(QPointF(0,0),self.angle)
-            for index in range(7):gradient.setColorAt(index/6,QColor.fromHsv(int(index/6*359),150,255))
-            painter.setPen(QPen(QColor('#e6dfff'),.8));painter.setBrush(gradient);painter.drawPath(path)
+            self.motion.paint(painter,self.rect(),cat_id=self.cat_id if self.kind=='keepsake' else None,
+                              star_angle=self.angle,opacity=self.opacity)
         painter.end()
 
 
@@ -308,6 +337,13 @@ class DirectoryCompanion(QObject):
         self.signature=();self.signature_root='';self.lost_root='';self.lost_signature=()
         self.generation=0;self.state='idle';self._closed=False;self._capture=None;self._verification=None
         self._probe_generation=0;self._selected='';self._recovered={}
+        from update_checker import CURRENT_VERSION
+        self.keepsake=StarKeepsake(self.settings,CURRENT_VERSION)
+        self._transforming=False
+        self._cue_queue=deque()
+        self._active_cue=None
+        self._cue_timer=QTimer(self);self._cue_timer.setSingleShot(True);self._cue_timer.timeout.connect(self._next_cue)
+        self._cue_follow=QTimer(self);self._cue_follow.setSingleShot(True);self._cue_follow.timeout.connect(self._show_follow_up)
         self.cat=Companion(window);self.bubble=Bubble(window);self.effect=PixelFall(window)
         title_row = getattr(window, 'title_row', None)
         self._companion_in_header = title_row is not None
@@ -315,6 +351,8 @@ class DirectoryCompanion(QObject):
             title_row.insertWidget(1, self.cat, 0, Qt.AlignmentFlag.AlignVCenter)
             self.cat.installEventFilter(self)
         self.cat.clicked.connect(self._companion_clicked);self.cat.hidden.connect(self._star_hidden)
+        self.cat.card_requested.connect(self._show_keepsake_card)
+        self.cat.motion.finished.connect(self._motion_finished)
         self.bubble.clicked.connect(self._bubble_clicked);self.bubble.typed.connect(self._typed)
         self.effect.finished.connect(self._effect_finished)
         self._capture_timer=QTimer(self);self._capture_timer.setSingleShot(True);self._capture_timer.timeout.connect(self.observe_completion)
@@ -327,6 +365,7 @@ class DirectoryCompanion(QObject):
         window.open_folder_button.installEventFilter(self);window.installEventFilter(self)
         window.clear_cache.clicked.connect(self.on_broom)
         window.destroyed.connect(self.close)
+        QApplication.instance().aboutToQuit.connect(self.flush)
         for name in ('done','_settle_queue_idle'):
             original=getattr(window,name,None)
             if original is None:continue
@@ -334,10 +373,12 @@ class DirectoryCompanion(QObject):
             def completed(*args,_original=original,**kwargs):
                 result=_original(*args,**kwargs);self.observe_completion();return result
             setattr(window,name,completed)
-        if self.earned:self.cat.present('star',self.settings.value(HIDDEN,False,type=bool))
+        if self.keepsake.cat_id:
+            self.cat.present_keepsake(self.keepsake.cat_id)
+        elif self.earned:self.cat.present('star',self.settings.value(HIDDEN,False,type=bool))
         self.reposition()
     @property
-    def earned(self):return self.settings.value(EARNED,False,type=bool)
+    def earned(self):return bool(self.keepsake.cat_id) or self.settings.value(EARNED,False,type=bool)
     def eventFilter(self,watched,event):
         window=self._window()
         if self._closed or window is None:return False
@@ -346,7 +387,7 @@ class DirectoryCompanion(QObject):
             self.reposition()
         if watched is window and event.type() in (QEvent.Type.Hide,QEvent.Type.WindowStateChange):
             if not window.isVisible() or window.isMinimized():self.cat._paint_timer.stop()
-            elif self.cat.isVisible():self.cat._paint_timer.start()
+            elif self.cat.isVisible() and self.cat.kind!='keepsake':self.cat._paint_timer.start()
         if watched is window.open_folder_button:
             if event.type() in (QEvent.Type.Show,QEvent.Type.ShowToParent):self._capture_timer.start(0)
             elif event.type()==QEvent.Type.Hide and getattr(window,'busy',False):self._cancel_recovery()
@@ -358,7 +399,10 @@ class DirectoryCompanion(QObject):
             heading=getattr(window,'heading',None)
             point=heading.mapTo(window,QPoint(0,heading.height()+1)) if heading is not None else QPoint(76,92)
             self.cat.move(max(12,min(point.x(),window.width()-52)),max(10,min(point.y(),window.height()-52)))
-        self.bubble.move(max(12,min(self.cat.x()+48,window.width()-self.bubble.width()-14)),min(self.cat.y()+32,max(0,window.height()-self.bubble.height()-14)))
+        below=self.cat.y()+32
+        header=getattr(window,'header_layout',None)
+        if header is not None:below=max(below,header.geometry().bottom()+8)
+        self.bubble.move(max(12,min(self.cat.x()+48,window.width()-self.bubble.width()-14)),min(below,max(0,window.height()-self.bubble.height()-14)))
         self.effect.setGeometry(window.rect());self.cat.raise_();self.bubble.raise_()
         if self.effect.isVisible():self.effect.raise_()
     def _candidates(self,window):
@@ -437,15 +481,87 @@ class DirectoryCompanion(QObject):
         window=self._window()
         if window is None:return
         self._message_kind=kind;face,body=message(kind,getattr(window,'lang','简体中文'))
-        self.bubble.present(face,body,min(470,max(180,window.width()-32)));self.reposition()
+        width=min(470,max(180,window.width()-32))
+        if kind=='gift' and not animations_enabled(self.cat):
+            self.bubble.present_full(body,width)
+            self._dismiss.start(4500)
+        else:self.bubble.present(face,body,width)
+        self.reposition()
     @Slot()
     def _companion_clicked(self):
-        if self._closed:return
+        if self._closed or self._transforming:return
         if self.cat.kind=='star':
-            if not self.settings.value(SEEN,False,type=bool):
-                self.settings.setValue(SEEN,True);self._present('gift')
+            self.keepsake.transform();self._transforming=True
+            self.cat.opacity=1.;self.cat.motion.play('star_burst')
+        elif self.cat.kind=='keepsake':
+            for cue in self.keepsake.tap():
+                if cue.kind=='normal' and (self._active_cue is not None and self._active_cue.kind!='normal' or self._cue_queue):
+                    continue
+                if self._active_cue is not None and self._active_cue.kind=='normal':
+                    self._active_cue=None;self._cue_timer.stop()
+                self._cue_queue.append(cue)
+            if self._active_cue is None and self._cue_queue:self._next_cue()
         elif self.state not in ('checking','celebrating'):
             self._dismiss.stop();self.state='waiting';self._present('ask')
+
+    @Slot(str)
+    def _motion_finished(self,name):
+        if self._closed:return
+        if self._transforming:
+            if name=='star_burst':
+                self.cat.present_keepsake(self.keepsake.cat_id)
+                self.cat.motion.play('pop_in')
+            elif name=='pop_in':
+                self._transforming=False
+                self.settings.setValue(SEEN,True);self._present('gift')
+            return
+        cue=self._active_cue
+        if cue is not None and cue.animation==name and cue.follow_up:
+            if not animations_enabled(self.cat):
+                self._cue_timer.stop()
+                self._cue_follow.start(600)
+            else:self._show_follow_up()
+
+    @Slot()
+    def _show_follow_up(self):
+        if self._closed or self._active_cue is None:return
+        self._show_line(self._active_cue.follow_up)
+        self._cue_timer.start(2400)
+
+    def _show_line(self,body):
+        window=self._window()
+        if window is None:return
+        self._dismiss.stop();self._message_kind='keepsake'
+        self.bubble.present_full(body,min(470,max(180,window.width()-32)))
+        self.reposition()
+
+    @Slot()
+    def _next_cue(self):
+        if self._closed:return
+        self._active_cue=None
+        if not self._cue_queue:
+            self.bubble.fade_out();return
+        cue=self._cue_queue.popleft()
+        self._active_cue=cue
+        self._show_line(cue.text)
+        self._cue_timer.start(2100 if cue.kind=='normal' else 2600)
+        self.cat.motion.play(cue.animation)
+
+    @Slot()
+    def _show_keepsake_card(self):
+        window=self._window()
+        if self._closed or window is None or not self.keepsake.cat_id:return
+        dialog=GlassDialog(window);dialog.setWindowTitle('小猫纪念卡');dialog.resize(360,240)
+        layout=QVBoxLayout(dialog);layout.setContentsMargins(26,24,26,24);layout.setSpacing(16)
+        year,month,day=self.keepsake.first_date.split('-')
+        count=self.keepsake.count_display
+        for line in (f'小猫在 {int(year)} 年 {int(month)} 月 {int(day)} 日把这份礼物留在了这里。',
+                     f'当前同伴：{CAT_NAMES[self.keepsake.cat_id]}',
+                     f'已被主人戳了 {count} 次。' if count!='9999+' else '已被主人戳了 9999+ 次，主人的手还好吗？'):
+            text=QLabel(line);text.setWordWrap(True);layout.addWidget(text)
+        close=QPushButton('确定');close.clicked.connect(dialog.accept);layout.addWidget(close)
+        try:dialog.exec()
+        finally:dialog.deleteLater()
     @Slot()
     def _bubble_clicked(self):
         if getattr(self,'_message_kind','') in ('ask','wrong') and self.state in ('waiting','wrong'):self.choose_home()
@@ -487,7 +603,9 @@ class DirectoryCompanion(QObject):
         self.settings.setValue(HIDDEN,bool(value))
         if value:self.bubble.fade_out()
     @Slot()
-    def on_broom(self):self.settings.setValue(SEEN,False);self.bubble.fade_out()
+    def on_broom(self):
+        if not self.keepsake.cat_id:self.settings.setValue(SEEN,False)
+        self.bubble.fade_out()
     def _cancel_recovery(self):
         self.generation+=1;self._probe_generation+=1;self._dismiss.stop();self._celebrate.stop();self.bubble.hide()
         self.effect.timer.stop();self.effect.hide();self.effect.pieces.clear()
@@ -496,7 +614,12 @@ class DirectoryCompanion(QObject):
         if not self.earned:self.cat.hide()
         self.state='idle';self.signature=();self.signature_root=''
     @Slot()
+    def flush(self):
+        self.keepsake.flush()
+
+    @Slot()
     def close(self,*_):
+        self.flush()
         self._closed=True
         for worker in (self._capture,self._verification):
             if worker is not None:worker.cancelled.set()

@@ -4092,6 +4092,8 @@ class App(QWidget):
 
     def closeEvent(self,event):
         self.settings.sync()
+        companion=getattr(self,'_directory_companion',None)
+        if companion is not None:companion.flush()
         if self.services and not self._close_when_worker_stops and not self.services.request_close():
             event.ignore(); return
         self._artist_metadata_pool.close()

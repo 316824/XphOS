@@ -6,7 +6,7 @@ import sys,tempfile,time,unittest
 from types import SimpleNamespace
 from unittest.mock import Mock,patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from PySide6.QtCore import QCoreApplication,QEvent,QSettings,Qt
+from PySide6.QtCore import QCoreApplication,QEvent,QSettings,Qt,QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication,QWidget,QPushButton,QLabel,QLineEdit
 from shiboken6 import delete,isValid
@@ -127,14 +127,63 @@ class CompanionTests(unittest.TestCase):
         self.assertTrue(self.pump(lambda:self.c.state=='celebrating' and self.c._verification is None))
         self.c._earn_star();self.c._star_transition.stop();self.c._star_transition.timeout.emit();self.app.processEvents()
         self.assertTrue(self.c.earned);self.assertEqual(self.c.cat.kind,'star');return moved
-    def test_star_persists_across_windows_and_broom_resets_only_once_bubble(self):
-        self.earn_star();self.c._companion_clicked();self.assertTrue(self.host.settings.value(egg.SEEN,False,type=bool))
-        self.c.bubble.hide();self.c._companion_clicked();self.assertFalse(self.c.bubble.isVisible())
+    def test_star_transforms_with_original_gift_and_restarts_with_different_cat(self):
+        self.earn_star()
+        with patch('star_animations.animations_enabled',return_value=True):
+            phases=[]
+            self.c.cat.motion.finished.connect(phases.append)
+            QTest.mouseClick(self.c.cat,Qt.MouseButton.LeftButton)
+            self.assertEqual(self.c.cat.motion.name,'star_burst')
+            self.assertTrue(self.pump(lambda: phases==['star_burst','pop_in'],timeout=2))
+        self.assertTrue(self.host.settings.value(egg.SEEN,False,type=bool))
+        self.assertEqual(self.c.cat.kind,'keepsake')
+        self.assertEqual(self.c.bubble.body,egg.MESSAGES['gift'][1])
+        cat_id=self.c.cat.cat_id; first_date=self.c.keepsake.first_date
         self.host.clear_cache.click();self.assertTrue(self.c.earned)
-        self.assertFalse(self.host.settings.value(egg.SEEN,True,type=bool))
-        self.c._companion_clicked();self.assertTrue(self.c.bubble.isVisible())
+        self.assertEqual(self.c.cat.cat_id,cat_id)
+        self.assertTrue(self.host.settings.value(egg.SEEN,False,type=bool))
         another=self.make_host();restarted=egg.attach(another);another.show();self.app.processEvents()
-        self.assertTrue(restarted.earned);self.assertEqual(restarted.cat.kind,'star')
+        self.assertTrue(restarted.earned);self.assertEqual(restarted.cat.kind,'keepsake')
+        self.assertNotEqual(restarted.cat.cat_id,cat_id)
+        self.assertEqual(restarted.keepsake.first_date,first_date)
+
+    def test_ten_taps_two_lines_and_right_click_card(self):
+        from datetime import datetime
+        self.earn_star()
+        self.c.keepsake.now=lambda:datetime(2026,12,19,12,0)
+        QTest.mouseClick(self.c.cat,Qt.MouseButton.LeftButton)
+        self.assertEqual(self.c.cat.kind,'keepsake')
+        for _ in range(10):QTest.mouseClick(self.c.cat,Qt.MouseButton.LeftButton)
+        cue=self.c.keepsake.lines[self.c.cat.cat_id][2]
+        self.assertEqual(self.c.keepsake.count,10)
+        self.assertEqual(self.c.bubble.body,cue.text)
+        self.assertTrue(self.pump(lambda:self.c.bubble.body==cue.follow_up,timeout=2))
+        captured=[]
+        def close_card():
+            card=self.app.activeModalWidget()
+            captured.extend(label.text() for label in card.findChildren(QLabel))
+            card.accept()
+        QTimer.singleShot(40,close_card)
+        QTest.mouseClick(self.c.cat,Qt.MouseButton.RightButton)
+        self.assertTrue(any('10 次' in line for line in captured))
+        self.assertTrue(any(self.c.keepsake.first_date.split('-')[0] in line for line in captured))
+        self.assertEqual(self.c.keepsake.count,10)
+
+    def test_actual_click_high_frequency_keeps_counter_and_queue_bounded(self):
+        from datetime import datetime
+        from star_keepsake import COUNT
+        self.earn_star()
+        self.c.keepsake.now=lambda:datetime(2026,12,19,12,0)
+        QTest.mouseClick(self.c.cat,Qt.MouseButton.LeftButton)
+        moment=[0.]
+        self.c.keepsake.clock=lambda:moment[0]
+        for i in range(1000):
+            moment[0]=i*.02
+            QTest.mouseClick(self.c.cat,Qt.MouseButton.LeftButton)
+        self.assertEqual(self.c.keepsake.count,1000)
+        self.assertEqual(self.host.settings.value(COUNT,type=int),1000)
+        self.assertLessEqual(len(self.c._cue_queue),3)
+        self.assertFalse(self.c.cat.grab().isNull())
     def test_long_press_has_five_second_hover_suppression(self):
         self.earn_star();star=self.c.cat
         QTest.mousePress(star,Qt.MouseButton.LeftButton);self.assertEqual(star._press_timer.interval(),3000)

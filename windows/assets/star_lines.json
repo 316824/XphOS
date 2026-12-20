@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "cats": {
+    "butter": {
+      "normal": [
+        {"text": "嗯？主人来啦。今天也有在好好用软件吗？", "animation": "nod"},
+        {"text": "戳得轻一点哦……人家是奶油做的嘛", "animation": "sway"},
+        {"text": "被主人戳戳，心里暖暖的呢", "animation": "heart_pop"},
+        {"text": "要不要休息一下？喝口水再继续哦", "animation": "sway"},
+        {"text": "嘿嘿，这一下好温柔呀", "animation": "sway"},
+        {"text": "星星变成猫来陪你，惊喜吗？", "animation": "hop_spin"},
+        {"text": "主人手冷不冷？人家给你暖暖", "animation": "heart_pop"},
+        {"text": "今天的更新也拜托主人啦", "animation": "nod"},
+        {"text": "奶黄奶黄的，是不是很软呀？", "animation": "stretch"},
+        {"text": "人家不会跑的，一直在这里陪主人", "animation": "nod"},
+        {"text": "戳这里……呀，好痒", "animation": "sway"},
+        {"text": "慢慢来，软件也是一点一点变好的呢", "animation": "nod"},
+        {"text": "奖励主人一个微笑：＾＾", "animation": "sparkle_flash"},
+        {"text": "这是彩蛋的第二层惊喜哦", "animation": "hop_spin"},
+        {"text": "下次见面，人家还会在这里等主人", "animation": "heart_pop"}
+      ],
+      "hidden": {
+        "night": {"text": "这么晚还没睡……人家陪你一会儿，但只能一会儿哦", "animation": "heart_pop"},
+        "update": {"text": "新版本的空气好新鲜～主人闻到了吗？", "animation": "hop_spin"},
+        "milestone": {"text": "第 100 下！这是给主人的纪念徽章……在心里", "animation": "sparkle_flash"}
+      },
+      "ten": {
+        "text": "等等等等……奶油要被搅糊啦！",
+        "animation": "rainbow_annoy",
+        "follow_up": "……好啦，消气了～这是只给主人的十连戳认证～"
+      }
+    },
+    "calico": {
+      "normal": [
+        {"text": "嘿！戳中本喵啦，眼力不错嘛", "animation": "hop_spin"},
+        {"text": "想干嘛？想干嘛？想——干——嘛？", "animation": "sway"},
+        {"text": "嘿嘿，本喵可是会咬手指的哦～", "animation": "hop_spin"},
+        {"text": "再戳一下？再戳一下嘛～", "animation": "sway"},
+        {"text": "主人这是在跟本喵玩打地鼠吗？", "animation": "hop_spin"},
+        {"text": "wink～稳稳接住主人的一戳！", "animation": "sparkle_flash"},
+        {"text": "戳我可以，日签也不要落下哦！", "animation": "nod"},
+        {"text": "本喵的橘色是限定涂装，羡慕吧？", "animation": "sparkle_flash"},
+        {"text": "嘿嘿，抓到主人啦——抓到主人在摸猫！", "animation": "hop_spin"},
+        {"text": "下次来，能不能带点小鱼干？", "animation": "sway"},
+        {"text": "戳戳戳，主人的手速见长嘛", "animation": "sway"},
+        {"text": "本喵是随机登场的！今天是你运气好", "animation": "sparkle_flash"},
+        {"text": "要不要比谁先眨眼？", "animation": "hop_spin"},
+        {"text": "偷偷告诉你：其他两只也在这儿哦", "animation": "heart_pop"},
+        {"text": "好啦好啦，再戳真要没收主人的摸猫券了！", "animation": "sway"}
+      ],
+      "hidden": {
+        "night": {"text": "深夜限定三花登场！这个点戳我，算你有品位", "animation": "sparkle_flash"},
+        "update": {"text": "新版本？本喵要第一个检查有没有小鱼干！", "animation": "hop_spin"},
+        "milestone": {"text": "100 下成就达成！奖励是……再让你戳一下，就一下！", "animation": "sparkle_flash"}
+      },
+      "ten": {
+        "text": "停停停！本喵的毛都被你戳炸了！",
+        "animation": "rainbow_annoy",
+        "follow_up": "……哼，看在这手速的份上，封你为『戳戳大师』"
+      }
+    },
+    "mint": {
+      "normal": [
+        {"text": "……嗯？主人在戳我吗……好困……", "animation": "sway"},
+        {"text": "再让我睡五分钟……就五分钟……", "animation": "nod"},
+        {"text": "被戳醒的话……要负责哄我睡回去哦", "animation": "sway"},
+        {"text": "……哇啊～刚才说到哪了……", "animation": "stretch"},
+        {"text": "轻一点……梦会被戳碎的……", "animation": "sway"},
+        {"text": "梦里的云……跟主人的戳戳一样软……", "animation": "heart_pop"},
+        {"text": "……更新？等睡醒再去……", "animation": "nod"},
+        {"text": "人家是薄荷味的……闻着很凉快吧", "animation": "stretch"},
+        {"text": "嗯……这一下，好舒服，像挠痒痒", "animation": "sway"},
+        {"text": "睡不着的时候数人……数到主人了", "animation": "nod"},
+        {"text": "……哈啊～主人也熬夜了吗？", "animation": "sway"},
+        {"text": "慢慢戳……不急……时间还有很多……", "animation": "sway"},
+        {"text": "被戳一下，清醒了百分之三", "animation": "nod"},
+        {"text": "……再戳一下，清醒百分之四", "animation": "nod"},
+        {"text": "好啦，人家彻底醒了～谢谢你，主人～", "animation": "heart_pop"}
+      ],
+      "hidden": {
+        "night": {"text": "这个点……人家反而精神了……好奇怪……", "animation": "stretch"},
+        "update": {"text": "更新完了……可以睡个回笼觉了吗……", "animation": "stretch"},
+        "milestone": {"text": "100 下了呀……每个戳戳，人家的身体都有好好记得……", "animation": "heart_pop"}
+      },
+      "ten": {
+        "text": "……十下……人家彻底睡不着了啦……",
+        "animation": "rainbow_annoy",
+        "follow_up": "……骗你的。陪你玩，人家最开心了～"
+      }
+    }
+  }
+}

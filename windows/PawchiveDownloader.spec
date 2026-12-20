@@ -20,7 +20,7 @@ a = Analysis(
                (str(directory/'assets/companions'/(name+'.png')),'assets/companions')
                for name in ('butter','mint','calico')]+[
                (str(directory/'assets'/name),'assets') for name in
-               ('cathead_butter.ico','cathead_calico.ico','cathead_mint.ico')]+translation_datas,
+               ('cathead_butter.ico','cathead_calico.ico','cathead_mint.ico','star_lines.json')]+translation_datas,
     # These modules are imported from menu/dialog callbacks, so keeping them
     # explicit makes the frozen build independent of PyInstaller's optional
     # function-scope import analysis.
@@ -29,7 +29,9 @@ a = Analysis(
                    'update_checker','release_story','release_diary_ui','version_companions','glass_ui','glass_interactions','checkin_stamps','artist_migration','download_settings',
                    'static_download_plan','artist_lookup','batch_artists','subscription_preview','ota_update',
                    'background_surfaces','pixiv_integration','pixiv_plugin','source_journal',
-                   'directory_easter_egg','startup_presentation','windows_identity','github_repository',
+                   'directory_easter_egg','star_keepsake','star_animations','gui_gc','acrylic_background',
+                   'http_sessions','stream_resume','pawchive_integrity','download_performance',
+                   'startup_presentation','windows_identity','github_repository',
                    'pixiv_core.web_login','pixiv_core.login_workers','PySide6.QtWebEngineCore',
                    'PySide6.QtWebEngineWidgets'],
     hookspath=[],
