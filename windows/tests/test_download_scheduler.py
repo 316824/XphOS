@@ -68,8 +68,36 @@ class DownloadSchedulerTests(unittest.TestCase):
         self.assertEqual(self.scheduler.task(tasks[6].id).state, 'running')
         self.assertEqual(sum(task.direct and task.is_active for task in self.scheduler.tasks), 1)
 
+    def test_runtime_limit_changes_respect_active_workers_and_serial_attachments(self):
+        self.scheduler.set_max_album_workers(1)
+        entries = [dict(title=str(n), url=f'post-{n}', formats=['.png']) for n in range(6)]
+        entries += [dict(title='archive', url='archive', formats=['.zip']),
+                    dict(title='last', url='last', formats=['.png'])]
+        tasks = self.scheduler.add_tasks(entries)
+        self.scheduler.start()
+        self.assertEqual(len(self.scheduler.active_tasks), 1)
+        self.scheduler.set_max_album_workers(4)
+        self.assertEqual(len(self.scheduler.active_tasks), 4)
+        self.scheduler.set_max_album_workers(2)
+        self.assertEqual(len(self.scheduler.active_tasks), 4)
+        self.assertFalse(any(worker.interrupted for worker in self.workers.values()))
+        for index in range(2):
+            self.workers[tasks[index].id].finished_ok.emit(1)
+        self.assertEqual(len(self.scheduler.active_tasks), 2)
+        self.assertEqual(tasks[4].state, 'queued')
+        self.workers[tasks[2].id].finished_ok.emit(1)
+        self.assertEqual(tasks[4].state, 'running')
+        self.scheduler.set_max_album_workers(10)
+        self.assertEqual(tasks[5].state, 'running')
+        self.assertEqual(tasks[6].state, 'queued')
+        for index in range(3, 6):
+            self.workers[tasks[index].id].finished_ok.emit(1)
+        self.assertEqual([tasks[6].id], [task.id for task in self.scheduler.active_tasks])
+        self.workers[tasks[6].id].finished_ok.emit(1)
+        self.assertEqual([tasks[7].id], [task.id for task in self.scheduler.active_tasks])
+
     def test_pause_advances_queue_and_retry_returns_to_top(self):
-        self.scheduler.MAX_IMAGE_WORKERS = 1
+        self.scheduler.set_max_album_workers(1)
         tasks = self.scheduler.add_tasks([
             dict(title='first', url='post-1', formats=['.png']),
             dict(title='second', url='post-2', formats=['.png']),
@@ -90,7 +118,7 @@ class DownloadSchedulerTests(unittest.TestCase):
         self.assertEqual(self.scheduler.task(first.id).state, 'running')
 
     def test_qthread_wrapper_is_kept_until_finished_signal(self):
-        self.scheduler.MAX_IMAGE_WORKERS = 1
+        self.scheduler.set_max_album_workers(1)
         self.workers = {}
 
         def factory(task):
@@ -113,7 +141,7 @@ class DownloadSchedulerTests(unittest.TestCase):
         self.assertEqual(self.scheduler.task(tasks[1].id).state, 'running')
 
     def test_cancelled_queued_task_is_recycled_and_selection_order_survives_reorder(self):
-        self.scheduler.MAX_IMAGE_WORKERS = 1
+        self.scheduler.set_max_album_workers(1)
         tasks = self.scheduler.add_tasks([
             dict(title='first', url='post-1', formats=['.png']),
             dict(title='second', url='post-2', formats=['.png']),
@@ -163,7 +191,7 @@ class DownloadSchedulerTests(unittest.TestCase):
         self.assertNotIn('failure_pinned', task.metadata)
 
     def test_failure_pin_stays_above_other_priority_changes_and_retry(self):
-        self.scheduler.MAX_IMAGE_WORKERS = 1
+        self.scheduler.set_max_album_workers(1)
         tasks = self.scheduler.add_tasks([
             dict(title=str(n), url=f'post-{n}', formats=['.png']) for n in range(3)])
         self.scheduler.start()
@@ -175,7 +203,7 @@ class DownloadSchedulerTests(unittest.TestCase):
         self.assertEqual(self.scheduler.ordered_tasks()[0].id, tasks[0].id)
 
     def test_pause_all_does_not_start_waiting_tasks_and_resume_all_restarts_them(self):
-        self.scheduler.MAX_IMAGE_WORKERS = 1
+        self.scheduler.set_max_album_workers(1)
         tasks = self.scheduler.add_tasks([
             dict(title=str(n), url=f'post-{n}', formats=['.png']) for n in range(4)])
         self.scheduler.start()
@@ -189,7 +217,7 @@ class DownloadSchedulerTests(unittest.TestCase):
         self.assertTrue(all(task.state == 'queued' for task in tasks[1:]))
 
     def test_pause_all_does_not_auto_retry_failed_rows_after_last_worker_stops(self):
-        self.scheduler.MAX_IMAGE_WORKERS = 1
+        self.scheduler.set_max_album_workers(1)
         tasks = self.scheduler.add_tasks([
             dict(title=str(n), url=f'post-{n}', formats=['.png']) for n in range(2)])
         self.scheduler.start()

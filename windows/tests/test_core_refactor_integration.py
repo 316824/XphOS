@@ -269,7 +269,7 @@ class CoreRefactorIntegrationTests(unittest.TestCase):
         scheduler.start()
         self.wait_until(lambda: not scheduler._workers and all(task.state == 'completed' for task in scheduler.tasks), 10)
         self.assertEqual(running[0], 0)
-        self.assertLessEqual(running[1], scheduler.MAX_IMAGE_WORKERS)
+        self.assertLessEqual(running[1], scheduler.max_album_workers)
         self.assertTrue(all(thread == scheduler.thread() for thread in updated_threads))
         self.assertFalse(scheduler._relays)
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

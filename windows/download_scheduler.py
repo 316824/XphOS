@@ -6,7 +6,7 @@ user's original selection order for later numbering, allows priority changes,
 and limits concurrency according to the content type of each album.  A task
 whose metadata contains a non-image attachment is treated as a direct task and
 never runs alongside another task.  Image-only tasks may use up to five
-workers.
+workers by default.
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import uuid
 import weakref
 
 from PySide6.QtCore import QObject, Signal, Slot, QTimer
+from download_performance import DEFAULT_ALBUM_WORKERS, normalize_album_workers
 
 
 IMAGE_EXTENSIONS = frozenset({
@@ -201,16 +202,18 @@ class DownloadScheduler(QObject):
     queue_changed = Signal()
     became_idle = Signal()
 
-    MAX_IMAGE_WORKERS = 5
+    MAX_IMAGE_WORKERS = DEFAULT_ALBUM_WORKERS
     # A failed album remains visible at the head of the queue while the
     # remaining albums continue. Once the rest of the queue is drained we
     # give it a few automatic recovery attempts before requiring user input.
     AUTO_RETRY_LIMIT = 3
     AUTO_RETRY_DELAY_MS = 5000
 
-    def __init__(self, worker_factory: Callable[[DownloadTask], Any], parent: QObject | None = None):
+    def __init__(self, worker_factory: Callable[[DownloadTask], Any], parent: QObject | None = None,
+                 *, max_album_workers=DEFAULT_ALBUM_WORKERS):
         super().__init__(parent)
         self.worker_factory = worker_factory
+        self.max_album_workers = normalize_album_workers(max_album_workers)
         self._tasks: dict[str, DownloadTask] = {}
         self._workers: dict[str, Any] = {}
         # A QThread emits the worker's terminal signal just before its
@@ -236,6 +239,11 @@ class DownloadScheduler(QObject):
         self._schedule_timer = QTimer(self)
         self._schedule_timer.setSingleShot(True)
         self._schedule_timer.timeout.connect(self._schedule_or_idle)
+
+    def set_max_album_workers(self, value) -> None:
+        self.max_album_workers = normalize_album_workers(value)
+        if self._started:
+            self._schedule()
 
     @property
     def tasks(self) -> tuple[DownloadTask, ...]:
@@ -607,7 +615,7 @@ class DownloadScheduler(QObject):
                 self._start_task(first_queued)
             return
         image_active = len(active)
-        capacity = self.MAX_IMAGE_WORKERS - image_active
+        capacity = self.max_album_workers - image_active
         if capacity <= 0:
             return
         for task in self.ordered_tasks():
@@ -617,7 +625,7 @@ class DownloadScheduler(QObject):
                 # A direct task cannot run alongside already-started images;
                 # it will be considered again once all active images settle.
                 break
-            if capacity <= 0:
+            if capacity <= 0 or len(self._workers) >= self.max_album_workers:
                 break
             self._start_task(task)
             capacity -= 1

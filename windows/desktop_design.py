@@ -1040,6 +1040,7 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     w.resume_action=w.tools_menu.addAction('')
     w.background_action=w.tools_menu.addAction('')
     w.background_settings_action=w.tools_menu.addAction('')
+    w.download_settings_action=w.tools_menu.addAction('')
     w.motion_action=w.tools_menu.addAction('界面动效')
     def save_motion_preference(enabled):
         if w.services is not None:
@@ -1057,6 +1058,8 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     w.resume_action.triggered.connect(lambda: w.services.offer_resume() if w.services else None)
     w.background_action.triggered.connect(lambda: w.services.keep_background() if w.services else None)
     w.background_settings_action.triggered.connect(lambda: w.show_background_settings() if w.services else None)
+    from download_performance import show_performance_settings
+    w.download_settings_action.triggered.connect(lambda: show_performance_settings(w))
     w.tools_button.setMenu(w.tools_menu); w.tools_button.setEnabled(w.services is not None)
     header.addWidget(w.tools_button)
     w.focus_button = QPushButton()
@@ -1812,6 +1815,8 @@ def translate_interface(w, text, auxiliary):
     w.resume_action.setText(tr(w.lang,'resume'))
     w.background_action.setText(tr(w.lang,'background'))
     w.background_settings_action.setText(tr(w.lang,'background_settings'))
+    from download_performance import settings_caption
+    w.download_settings_action.setText(settings_caption(w.lang))
     w.background_mode_switch.setToolTip(tr(w.lang,'background_mode'))
     w.background_opacity.setToolTip(tr(w.lang,'background_opacity'))
     w.background_opacity_value.setToolTip(tr(w.lang,'background_opacity'))

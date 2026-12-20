@@ -46,6 +46,7 @@ from app_state import AppState
 from desktop_runtime import DesktopRuntime
 from download_journal import DownloadJournal
 from download_scheduler import DownloadScheduler
+from download_performance import album_workers
 import download_pawchive_images as desktop
 
 
@@ -193,6 +194,8 @@ class OfflineSite:
                 return Response(PNG[offset:], 206, headers)
             return Response(PNG, headers=headers)
         require(parsed.netloc == 'pawchive.pw', 'Unexpected offline host: ' + url)
+        if parsed.path.startswith('/api/v1/'):
+            return Response(status=404)
         clean = url.split('?', 1)[0].rstrip('/')
         if '/post/' in clean:
             profile, post = clean.rsplit('/post/', 1)
@@ -250,7 +253,7 @@ class WorkflowHarness:
             scheduler = self.window.queue_scheduler
             reserved = len(scheduler._workers)
             self.max_reserved_transfer_slots = max(self.max_reserved_transfer_slots, reserved)
-            require(reserved <= scheduler.MAX_IMAGE_WORKERS, 'Download concurrency exceeded the image slot limit')
+            require(reserved <= scheduler.max_album_workers, 'Download concurrency exceeded the image slot limit')
             previous = getattr(self, '_previous_scheduler', None)
             if previous is not None and isValid(previous) and previous is not self.window.queue_scheduler:
                 require(previous.signalsBlocked(), 'Retired artist signals are still enabled')
@@ -444,7 +447,7 @@ def run_workflows(output, extended=False, first_artist_albums=1000):
                 native_transfer_threads=len(harness.worker_refs), samples=harness.samples,
                 first_artist_albums=sizes[0],
                 max_reserved_transfer_slots=harness.max_reserved_transfer_slots,
-                configured_image_worker_limit=DownloadScheduler.MAX_IMAGE_WORKERS,
+                configured_image_worker_limit=album_workers(harness.window.settings),
                 late_artist_signal_probes=harness.late_signal_probes,
                 fault_counts=dict(site.events), real_network_requests=network.call_count,
                 duration_seconds=round(time.monotonic()-started, 3))

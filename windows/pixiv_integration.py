@@ -62,6 +62,9 @@ class PixivIntegration(QObject):
     def __init__(self,window):
         super().__init__(window);self.w=window;self._login_dialog=None;self._checks=set()
         base=getattr(getattr(window.services,'store',None),'data_dir',None)
+        from download_performance import polite_delay
+        from pixiv_plugin import set_polite_delay
+        set_polite_delay(polite_delay(window.settings))
         self.manager=PixivDownloader(base);window._pixiv_manager=self.manager
         window._download_source='pawchive'
         if window.services:

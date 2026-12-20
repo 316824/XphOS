@@ -81,7 +81,7 @@ class CancelSchedulerTests(unittest.TestCase):
             def __init__(self,id):super().__init__();self.id=id
             def start(self):started.append(self.id)
             def requestInterruption(self):self.failed.emit('stop')
-        self.scheduler.MAX_IMAGE_WORKERS=1
+        self.scheduler.set_max_album_workers(1)
         self.scheduler.worker_factory=lambda task:Worker(task.id)
         tasks=self.scheduler.add_tasks(dict(id=str(i),url=str(i),formats=['.png']) for i in range(5))
         self.scheduler.task_recycled.connect(lambda task:self.scheduler.remove_cancelled(task.id))

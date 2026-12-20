@@ -24,6 +24,7 @@ import requests
 from PySide6.QtCore import QThread, Signal
 
 from download_journal import DownloadJournal, inside, local_file_snapshot, matches, valid_manifest_component
+from download_performance import DEFAULT_POLITE_DELAY, normalize_polite_delay
 from pixiv_core.pixiv_client import PixivClient, PixivAccessError
 from pixiv_core.session import has_login_cookie
 from pixiv_core.persistent_auth import load_cookie_jar, save_cookie_jar, clear_saved_auth
@@ -35,6 +36,7 @@ _ARTWORK = re.compile(r'/artworks/([1-9][0-9]{0,19})/?$')
 _JOB = re.compile(r'pixiv_[a-f0-9]{32}$')
 _GATE = threading.Lock()
 _LAST_REQUEST = 0.0
+_POLITE_DELAY = DEFAULT_POLITE_DELAY
 _IMAGE_SUFFIXES = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif'}
 
 
@@ -104,13 +106,19 @@ def _cancelled(interrupted):
         raise InterruptedError('已停止')
 
 
+def set_polite_delay(value):
+    """Publish the selected request spacing to all Pixiv clients."""
+    global _POLITE_DELAY
+    _POLITE_DELAY = normalize_polite_delay(value)
+
+
 class _SharedClient(PixivClient):
     def _throttle_request(self):
         global _LAST_REQUEST
         # Share a single admission gate across scans, subscription threads,
         # thumbnails and image workers, while keeping all sessions independent.
         with _GATE:
-            wait = .4 - (time.monotonic() - _LAST_REQUEST)
+            wait = _POLITE_DELAY - (time.monotonic() - _LAST_REQUEST)
             if wait > 0:
                 time.sleep(wait)
             _LAST_REQUEST = time.monotonic()

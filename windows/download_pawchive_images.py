@@ -3343,7 +3343,9 @@ class App(QWidget):
                 self.services.store.set_setting('journals_for_schedule:'+identifier,job_ids)
                 self.services.store.set_setting('journal_for_schedule:'+identifier,job_ids[0])
                 for value in job_ids:self.services.store.set_setting('schedule_for_journal:'+value,identifier)
-        self.queue_scheduler=DownloadScheduler(self._queue_worker_factory,self)
+        from download_performance import album_workers
+        self.queue_scheduler=DownloadScheduler(self._queue_worker_factory,self,
+                                               max_album_workers=album_workers(self.settings))
         self.queue_scheduler.task_updated.connect(self._queue_task_updated)
         self.queue_scheduler.task_finished.connect(self._queue_task_finished)
         self.queue_scheduler.task_recycled.connect(self._queue_task_recycled)
