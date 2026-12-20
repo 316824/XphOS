@@ -1766,7 +1766,9 @@ class App(QWidget):
         self._batch_artist_timer.timeout.connect(self._advance_batch_artists)
         self._next_record_artist=True; self._scan_after_timestamp=None
         self._artist_avatar_workers={}
-        self._artist_metadata_workers={}
+        from artist_cards import ArtistMetadataPool
+        self._artist_metadata_pool=ArtistMetadataPool(self)
+        self._artist_metadata_pool.result.connect(self._artist_metadata_finished)
         self._subscription_worker=None
         self._subscription_loading_profiles=set(); self._subscription_check_running=False
         self._subscription_spinner_phase=0
@@ -2327,20 +2329,14 @@ class App(QWidget):
         if not self.services:
             return
         try:
-            from artist_cards import ArtistMetadataWorker, record_download
+            from artist_cards import record_download
             card=record_download(self.services.store, profile, posts=posts, files=files,latest_download_ts=latest_download_ts)
         except (OSError, ValueError, RuntimeError):
             return
         if not card:
             self.refresh_reward_badge(); return
-        # Every completed creator download creates one deduplicated profile
-        # card. Metadata is fetched in a worker; avatar downloads wait until
-        # a cabinet page is visible and share its bounded request pool.
-        metadata = ArtistMetadataWorker(card['profile'], self)
-        self._artist_avatar_workers['meta:' + card['profile']] = metadata
-        metadata.result.connect(self._artist_metadata_finished)
-        metadata.finished.connect(metadata.deleteLater)
-        metadata.start()
+        # Record counters and subscription changes even when metadata is
+        # already queued. Only the metadata request itself is deduplicated.
         if getattr(self,'subscription_store',None) is not None:
             try:
                 self.subscription_store.add(profile, name=card.get('name') or 'Unknown Artist',
@@ -2348,10 +2344,10 @@ class App(QWidget):
                 if latest_download_ts: self.subscription_store.advance_download(profile,latest_download_ts,post_urls=completed_post_urls)
             except Exception:
                 pass
+        self._artist_metadata_pool.request(card['profile'])
         self.refresh_reward_badge(); self.refresh_subscription_badge()
 
     def _artist_metadata_finished(self, profile_url, name, avatar, error):
-        self._artist_avatar_workers.pop('meta:'+profile_url,None)
         if not self.services: return
         try:
             from artist_cards import update_artist_metadata
@@ -2760,7 +2756,9 @@ class App(QWidget):
                 self.background_store.cleanup_unused(remove_disabled=remove_disabled)
                 self.background_store.clear_cache()
                 self.refresh_background()
-            if self.services and not self._artist_avatar_workers and not self._artist_metadata_workers:
+            if (self.services and not self._artist_avatar_workers
+                    and not getattr(self,'_cabinet_avatar_workers',{})
+                    and not self._artist_metadata_pool.busy):
                 try:
                     from artist_cards import cleanup_cache
                     cleanup_cache(self.services.store)
@@ -4067,6 +4065,7 @@ class App(QWidget):
         self.settings.sync()
         if self.services and not self._close_when_worker_stops and not self.services.request_close():
             event.ignore(); return
+        self._artist_metadata_pool.close()
         self._cancel_lookup_and_batch()
         async_busy=any(w is not None and w.isRunning() for w in
                        (getattr(self,'_queue_preparation',None),getattr(self,'_queue_finalizer',None),getattr(self,'_destination_worker',None),getattr(self,'_manifest_worker',None)))
@@ -4094,7 +4093,7 @@ class App(QWidget):
             if self._has_queue_recycle_work():self._background_exit_timer.start(100)
             return
         background=[worker for worker in self.findChildren(QThread) if worker.isRunning()]
-        if background:
+        if background or self._artist_metadata_pool.busy:
             for worker in background:
                 worker.requestInterruption()
                 stop=getattr(worker,'stop',None)
@@ -4105,6 +4104,7 @@ class App(QWidget):
             self._background_exit_timer.start(100)
             event.ignore(); return
         if not self._launch_pending_update():
+            self._artist_metadata_pool.reopen()
             event.ignore();return
         self.update_controller.close()
         QApplication.instance().removeEventFilter(self)

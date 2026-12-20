@@ -243,7 +243,85 @@ class ArtistMetadataWorker(QThread):
             if not self.isInterruptionRequested():
                 self.result.emit(self.profile, name[:160] or 'Unknown Artist', src, '')
         except Exception as error:
-            self.result.emit(self.profile, 'Unknown Artist', '', str(error)[:120])
+            if not self.isInterruptionRequested():
+                self.result.emit(self.profile, 'Unknown Artist', '', str(error)[:120])
+
+
+class ArtistMetadataPool(QObject):
+    """Deduplicate queued profiles and retain each thread until it finishes."""
+    result = Signal(str, str, str, str)
+    MAX_WORKERS = 3
+
+    def __init__(self, parent=None, *, worker_class=None):
+        super().__init__(parent)
+        self._worker_class = worker_class
+        self.workers = {}
+        self._pending = {}
+        self._closed = False
+
+    @property
+    def busy(self):
+        return bool(self.workers or self._pending)
+
+    def request(self, profile):
+        profile = normalize_profile(profile)
+        if self._closed or not profile or profile in self.workers or profile in self._pending:
+            return False
+        self._pending[profile] = None
+        self._pump()
+        return True
+
+    def _pump(self):
+        while not self._closed and self._pending and len(self.workers) < self.MAX_WORKERS:
+            profile = next(iter(self._pending))
+            self._pending.pop(profile)
+            worker_class = self._worker_class or ArtistMetadataWorker
+            try:
+                worker = worker_class(profile, self)
+            except Exception as error:
+                self.result.emit(profile, 'Unknown Artist', '', str(error)[:120])
+                continue
+            # Reserve the slot before start. A result is optional (for
+            # instance, when interrupted), so only finished frees capacity.
+            self.workers[profile] = worker
+            worker.result.connect(self._on_result)
+            worker.finished.connect(self._on_finished)
+            try:
+                worker.start()
+            except (RuntimeError, OSError) as error:
+                if worker.isRunning():
+                    worker.requestInterruption()
+                else:
+                    self.workers.pop(profile, None)
+                    worker.deleteLater()
+                self.result.emit(profile, 'Unknown Artist', '', str(error)[:120])
+
+    @Slot(str, str, str, str)
+    def _on_result(self, profile, name, avatar_url, error):
+        if not self._closed and self.workers.get(profile) is self.sender():
+            self.result.emit(profile, name, avatar_url, error)
+
+    @Slot()
+    def _on_finished(self):
+        worker = self.sender()
+        profile = getattr(worker, 'profile', '')
+        if self.workers.get(profile) is not worker:
+            return  # Late or duplicate signal from a previous worker.
+        self.workers.pop(profile, None)
+        worker.deleteLater()
+        self._pump()
+
+    def close(self):
+        self._closed = True
+        self._pending.clear()
+        for worker in self.workers.values():
+            if worker.isRunning():
+                worker.requestInterruption()
+
+    def reopen(self):
+        """A failed update launch can return a settled app to normal use."""
+        if not self.workers:
+            self._closed = False
 
 
 def list_cards(store):
