@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 
 import requests
 from bs4 import BeautifulSoup
+from http_sessions import create_session
 
 from .models import Artwork, DownloadFile, DownloadPlan, ScanResult
 from .session import has_login_cookie, session_user_id
@@ -322,9 +323,9 @@ class PixivClient:
         self.request_interval = 0.35
         self._request_lock = threading.Lock()
         self._last_request_at = 0.0
-        self.session = requests.Session()
-        self.session.headers.update({
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128 Safari/537.36",
+        self.session = create_session(
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128 Safari/537.36",
+            timeout=timeout, adapter_retries=0, headers={
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.7",
             "Referer": PIXIV_WEB + "/",
         })

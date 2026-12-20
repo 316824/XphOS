@@ -49,10 +49,13 @@ class IncrementalDownloadTests(unittest.TestCase):
         (self.folder/'2.png').write_bytes(b'')
         before=existing.stat();entry=self.prepare()[0]
         self.assertEqual(entry['metadata']['existing_files'],1);self.assertEqual(entry['metadata']['pending_files'],2)
+        job=self.journal.load(entry['metadata']['job_id'])
+        self.assertEqual(job['files'][0]['source_checksum_status'],'existing-unverified')
         self.assertEqual([a['save_name'] for a in entry['static_plan']],['1.png','2.png','3.png'])
         session=self.transfer(entry)
         urls=[a['url'] for a in entry['static_plan']]
-        self.assertEqual([url for url,_ in session.calls],urls[1:])
+        self.assertEqual([url for url,_ in session.calls if url in urls],urls[1:])
+        self.assertEqual(sum('/api/v1/' in url for url,_ in session.calls),1)
         self.assertEqual(existing.read_bytes(),b'existing user bytes');self.assertEqual(existing.stat().st_mtime_ns,before.st_mtime_ns)
         self.assertEqual((self.folder/'2.png').read_bytes(),PNG);self.assertEqual((self.folder/'3.png').read_bytes(),PNG)
     def test_all_existing_album_is_completed_during_preparation_without_transfer(self):
@@ -82,7 +85,8 @@ class IncrementalDownloadTests(unittest.TestCase):
         self.journal.discard(worker.job_id);self.assertFalse(part.exists())
         replacement=self.prepare()[0];self.assertEqual(replacement['metadata']['existing_files'],1)
         second=self.transfer(replacement)
-        self.assertEqual([url for url,_ in second.calls],urls[1:])
+        self.assertEqual([url for url,_ in second.calls if url in urls],urls[1:])
+        self.assertEqual(sum('/api/v1/' in url for url,_ in second.calls),1)
         self.assertEqual(sorted(path.name for path in self.folder.glob('*.png')),['1.png','2.png','3.png'])
     def test_by_title_paths_restart_numbers_without_extra_image_directory(self):
         config={**self.config,'by_title':True}
@@ -97,11 +101,11 @@ class IncrementalDownloadTests(unittest.TestCase):
     def test_deleted_file_after_preparation_downloads_its_original_slot(self):
         target=self.folder/'1.png';target.write_bytes(b'exists')
         entry=self.prepare()[0];target.unlink();session=self.transfer(entry)
-        self.assertEqual(len(session.calls),3);self.assertEqual(target.read_bytes(),PNG)
+        self.assertEqual(len(session.calls),4);self.assertEqual(target.read_bytes(),PNG)
     def test_new_nonempty_file_after_preparation_is_skipped_without_network(self):
         entry=self.prepare()[0];target=self.folder/'2.png';target.write_bytes(b'appeared meanwhile')
         session=self.transfer(entry)
-        self.assertEqual(len(session.calls),2);self.assertEqual(target.read_bytes(),b'appeared meanwhile')
+        self.assertEqual(len(session.calls),3);self.assertEqual(target.read_bytes(),b'appeared meanwhile')
     def test_empty_replacement_never_removes_a_nonempty_file(self):
         target=self.folder/'empty.png';target.write_bytes(b'')
         remove_empty_destination(target);self.assertFalse(target.exists())

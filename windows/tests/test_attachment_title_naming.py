@@ -163,6 +163,8 @@ class AttachmentTitleRecoveryTests(unittest.TestCase):
 
             def get(self, url, **kwargs):
                 self.calls.append((url, kwargs))
+                if url.startswith('https://pawchive.pw/api/v1/'):
+                    return Response(status=404)
                 if url not in {item['url'] for item in assets}:
                     raise AssertionError('Unexpected network discovery for immutable plan: ' + url)
                 offset = int(kwargs.get('headers', {}).get('Range', 'bytes=0-')[6:-1])
@@ -203,7 +205,8 @@ class AttachmentTitleRecoveryTests(unittest.TestCase):
         self.assertFalse(resumed.errors, resumed.errors)
         self.assertEqual(resumed.success, [2])
         self.assertEqual((self.folder / '春夜_2.zip').read_bytes(), ZIP)
-        self.assertEqual([kwargs['headers']['Range'] for _, kwargs in session.calls], ['bytes=40-'])
+        self.assertEqual([kwargs['headers']['Range'] for url, kwargs in session.calls if url in {item['url'] for item in assets}], ['bytes=40-'])
+        self.assertEqual(sum(url.startswith('https://pawchive.pw/api/v1/') for url, _ in session.calls),1)
         self.assertFalse(list(self.folder.glob('*.part')))
 
     def test_preexisting_v13_attachment_plan_keeps_original_filename(self):

@@ -14,6 +14,11 @@ import requests
 from bs4 import BeautifulSoup
 
 from download_journal import fingerprint, inside, matches, original_url, local_file_snapshot
+from stream_resume import (ByteProgress, clear_partial, enforce_chunk_size, ensure_complete,
+                           headers_for_range, partial_offset, response_range, transfer_checkpoint)
+from pawchive_integrity import (IntegrityMismatch, asset_path, expected_digest,
+                                fetch_post_checksums, verify_file)
+from http_sessions import create_session
 
 
 # The queue layout deliberately keeps images easy to browse while isolating
@@ -116,6 +121,7 @@ class DownloadEngine:
         if self.content_mode not in {'all', 'images', 'attachments'}:
             raise ValueError('Invalid download content selection.')
         self._records_by_url = {(r['post_url'], r['url']): r for r in self.job['files']}
+        self._post_checksums = {}
 
     def includes(self, direct):
         return (self.content_mode == 'all' or
@@ -125,8 +131,8 @@ class DownloadEngine:
         # A broken keep-alive/TLS connection must not be reused throughout an
         # automatic recovery cycle. Cookies are not used by this downloader.
         if self.session is not None: self.session.close()
-        self.session = requests.Session()
-        self.session.headers['User-Agent'] = self.h['USER_AGENT']
+        self.session = create_session(user_agent=self.h['USER_AGENT'], timeout=(15,20),
+                                      adapter_retries=0)
 
     def destination_for(self, title, name, album_folder, direct=False):
         """Resolve the destination directory for one queue attachment."""
@@ -312,7 +318,8 @@ class DownloadEngine:
             if self.job['config'].get('incremental_existing_check'):
                 snapshot=local_file_snapshot(target)
                 if snapshot is not None and existing.get('status')!='complete':
-                    existing.update(status='complete',existing_local=True,local_snapshot=snapshot,size=snapshot['size'])
+                    existing.update(status='complete',existing_local=True,local_snapshot=snapshot,
+                                    size=snapshot['size'],source_checksum_status='existing-unverified')
                     self.job['saved_count']+=1;self.save(existing)
             return existing
         if target.exists():raise ValueError('The preassigned destination already exists: '+str(target))
@@ -347,74 +354,85 @@ class DownloadEngine:
         part=inside(self.w.folder,record['part']); target=inside(self.w.folder,record['target'])
         self.current=record
         error=None
+        expected=expected_digest(record)
+        if expected is None:
+            post_url=record['post_url']
+            if post_url not in self._post_checksums:
+                self._post_checksums[post_url]=fetch_post_checksums(self.session,post_url,self.interrupted)
+            checksums, status=self._post_checksums[post_url]
+            expected=checksums.get(asset_path(record['url']))
+            if expected:
+                record['expected_'+expected[0]]=expected[1]
+                record['source_checksum_status']='pending'
+            else:
+                record['source_checksum_status']=status
+            self.save(record)
+        # A network error or pause during the one full integrity retry must
+        # not replenish its checksum retry budget in the next worker.
+        checksum_failures=int(record.get('source_checksum_status')=='retrying')
         attachment=bool(record.get('direct')) or Path(urlparse(record['url']).path).suffix.lower() in {'.zip','.rar','.7z','.tar','.gz','.psd','.clip','.mp4','.mov','.webm','.mkv','.pdf'}
-        for attempt in range(1,5):
+        for attempt in range(1,6):
             self.interrupted()
             try:
                 if attempt>1:
                     self.reset_session()
                     cooldown=min(18,3*(2**(attempt-2))+random.uniform(.5,2.5)) if attachment else 0
                     self.w.wait_interruptibly(1.5*(attempt-1)+cooldown)
-                offset=part.stat().st_size if part.exists() else 0
-                headers={'Referer':record['post_url'],'Accept':'*/*','Accept-Encoding':'identity'}
-                if offset:
-                    headers['Range']=f'bytes={offset}-'
-                    validator=record.get('etag') or record.get('last_modified')
-                    if validator: headers['If-Range']=validator
+                offset=partial_offset(part,record)
+                headers={'Referer':record['post_url'],'Accept':'*/*',**headers_for_range(offset,record)}
                 with self.get(record['url'],stream=True,timeout=(15,20),headers=headers) as response:
-                    if response.status_code==416:
-                        # An unknown/inconsistent length cannot prove that the partial is complete.
-                        part.unlink(missing_ok=True); record.pop('etag',None); record.pop('last_modified',None)
-                        self.save(record); raise ValueError('The saved range no longer matches; restarting safely.')
-                    response.raise_for_status()
+                    framing=response_range(response,offset,record)
                     ctype=response.headers.get('content-type','')
                     if 'text/html' in ctype.lower() or 'application/json' in ctype.lower():
                         raise ValueError(self.w.text['bad_content'].format(content_type=ctype))
-                    received=0; mode='wb'; segment_size=None; total=int(response.headers.get('content-length') or 0)
-                    if response.status_code==206:
-                        content_range=re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)',response.headers.get('content-range',''))
-                        if not content_range or int(content_range[1])!=offset or int(content_range[2])<offset:
-                            raise ValueError('The server returned an inconsistent byte range.')
-                        total=int(content_range[3])
-                        if int(content_range[2])>=total or response.headers.get('content-encoding','identity').lower()!='identity':
-                            raise ValueError('The byte range cannot be appended safely.')
-                        if offset and (record.get('etag') and response.headers.get('etag')!=record['etag']
-                            or not record.get('etag') and record.get('last_modified') and response.headers.get('last-modified')!=record['last_modified']):
-                            raise ValueError('The remote file changed; restarting safely.')
-                        segment_size=int(content_range[2])-offset+1
-                        if response.headers.get('content-length') and int(response.headers['content-length'])!=segment_size:
-                            raise ValueError('The response length does not match its byte range.')
-                        received=offset; mode='ab'
-                    elif response.status_code!=200: raise ValueError('Unexpected original-file response.')
-                    elif response.headers.get('content-encoding','identity').lower()!='identity': total=0
-                    etag=response.headers.get('etag','')
-                    record['etag']=etag if etag and not etag.startswith('W/') else ''
-                    record['last_modified']=response.headers.get('last-modified','')
-                    record['expected_size']=total; record['content_type']=ctype; self.save(record)
-                    self.w.progress.emit(label,received,total); last_progress=0.
-                    with part.open(mode) as output:
+                    if not framing.offset:
+                        clear_partial(part,record)
+                    transfer_checkpoint(record,framing)
+                    record['content_type']=ctype; self.save(record)
+                    received=framing.offset
+                    self.w.progress.emit(label,received,framing.total)
+                    progress=ByteProgress(received)
+                    with part.open('ab' if framing.offset else 'wb') as output:
                         for chunk in response.iter_content(131072):
                             self.interrupted()
                             if not chunk: continue
-                            output.write(chunk); received+=len(chunk)
-                            now=time.monotonic()
-                            if now-last_progress>=.08:
-                                self.w.progress.emit(label,received,total); last_progress=now
-                    if total and received!=total: raise requests.ConnectionError('The original-file response was truncated.')
-                    if segment_size is not None and received-offset!=segment_size:
-                        raise ValueError('The server sent data outside the declared byte range.')
+                            received=enforce_chunk_size(framing,received,len(chunk))
+                            output.write(chunk)
+                            if progress.ready(received):
+                                self.w.progress.emit(label,received,framing.total)
+                    ensure_complete(framing,received)
+                    digest=verify_file(part,expected,self.interrupted)
                     if not self.h['valid_download'](part,target.suffix,ctype):
                         raise ValueError(self.w.text['bad_content'].format(content_type=ctype or self.w.text['unknown']))
-                    record.update(status='ready',size=received,sha256=fingerprint(part)); self.save(record)
+                    if expected:
+                        record['source_checksum_status']='verified-'+expected[0]
+                    record.pop('existing_local',None);record.pop('local_snapshot',None)
+                    record.update(status='ready',size=received,sha256=digest); self.save(record)
                 self.interrupted()
                 self.finalize(record)
-                self.w.progress.emit(label,received,total)
+                self.w.progress.emit(label,received,framing.total or received)
                 return
+            except IntegrityMismatch as exc:
+                self.interrupted()
+                error=exc
+                checksum_failures+=1
+                clear_partial(part,record)
+                if checksum_failures>=2:
+                    record.update(status='failed',source_checksum_status='mismatch')
+                    self.save(record)
+                    self.w.terminal_integrity_failure=True
+                    self.w.progress.emit(f'{label}: {exc}',0,0)
+                    raise RuntimeError(f'{target.name}: {exc}') from exc
+                record['source_checksum_status']='retrying'
+                self.save(record)
+                self.w.progress.emit(f'{label}: {exc} Retrying the whole file.',0,0)
             except (requests.RequestException,OSError,ValueError) as exc:
                 self.interrupted()
                 error=exc
                 if isinstance(exc,ValueError):
-                    part.unlink(missing_ok=True); record.pop('etag',None); record.pop('last_modified',None); self.save(record)
+                    clear_partial(part,record);self.save(record)
+                if attempt>=4:
+                    break
         self.w.progress.emit(self.w.text['download_failed'].format(title=record['title'],filename=target.name,error=error),0,0)
         raise RuntimeError(self.w.text['album_failed'].format(title=record['title'])) from error
 
@@ -568,7 +586,8 @@ class DownloadEngine:
                 # Queue failures are retryable. Keep verified images and the
                 # resumable partial instead of deleting an entire album on each
                 # automatic attempt. Legacy explicit-stop cleanup stays intact.
-                if not paused and not (self.queue_layout and not self.w.isInterruptionRequested()):
+                integrity_failure=self.current and self.current.get('source_checksum_status')=='mismatch'
+                if not paused and not integrity_failure and not (self.queue_layout and not self.w.isInterruptionRequested()):
                     if self.current: inside(self.w.folder,self.current['part']).unlink(missing_ok=True)
                     self.cleanup_album(); self.job['album']=None
                 self.job['status']='paused' if paused else 'cancelled' if self.w.isInterruptionRequested() else 'failed'

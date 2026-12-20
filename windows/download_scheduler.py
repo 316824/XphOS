@@ -391,6 +391,7 @@ class DownloadScheduler(QObject):
             self._resume_pending.add(task.id)
             return True
         if self._retry_task_id == task.id: self._cancel_auto_retry()
+        task.metadata.pop('terminal_integrity_failure', None)
         task.state = 'queued'
         task.intent = ''
         task.error = ''
@@ -409,6 +410,7 @@ class DownloadScheduler(QObject):
         if self._retry_task_id == task.id: self._cancel_auto_retry()
         task.metadata['auto_retry_count'] = 0
         task.metadata.pop('auto_retry_pending', None)
+        task.metadata.pop('terminal_integrity_failure', None)
         task.state = 'queued'
         task.intent = ''
         task.error = ''
@@ -746,6 +748,7 @@ class DownloadScheduler(QObject):
             task.state = 'completed'
             task.metadata.pop('failure_pinned', None)
             task.metadata.pop('auto_retry_pending', None)
+            task.metadata.pop('terminal_integrity_failure', None)
             task.progress = 1.0
             try:
                 task.completed_files = max(0, int(count or 0))
@@ -794,6 +797,8 @@ class DownloadScheduler(QObject):
             # error text cannot be lost below a long list of pending albums.
             task.state = 'failed'
             task.metadata['failure_pinned'] = True
+            if getattr(worker,'terminal_integrity_failure',False):
+                task.metadata['terminal_integrity_failure'] = True
             self._move_failed_to_top(task.id)
             self._emit(task)
             self.task_finished.emit(task.public_copy())
@@ -861,6 +866,9 @@ class DownloadScheduler(QObject):
         if self._closing or self._suspended or self._all_paused: return False
         for task in self.ordered_tasks():
             if task.state != 'failed' or task.id in self._workers: continue
+            # A checksum mismatch has already received its one whole-file
+            # retry in the transfer engine. Only an explicit click retries it.
+            if task.metadata.get('terminal_integrity_failure'): continue
             try: count = max(0, int(task.metadata.get('auto_retry_count', 0) or 0))
             except (TypeError, ValueError): count = 0
             if count >= self.AUTO_RETRY_LIMIT: continue
@@ -879,6 +887,7 @@ class DownloadScheduler(QObject):
         if task is None: return
         task.metadata.pop('auto_retry_pending', None)
         if not self._started or self._closing or self._suspended or self._all_paused or task.state != 'failed': return
+        if task.metadata.get('terminal_integrity_failure'): return
         # Newly added/manual retry work takes precedence over an old timer.
         if self._workers or any(item.state == 'queued' for item in self._tasks.values()): return
         try: count = max(0, int(task.metadata.get('auto_retry_count', 0) or 0))

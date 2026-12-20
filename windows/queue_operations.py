@@ -158,7 +158,8 @@ class QueuePreparationWorker(QThread):
                 job['files'].append(record);records[key]=record
             if snapshot is not None:
                 if incremental and (record.get('existing_local') or record.get('status') not in ('complete','ready')):
-                    record.update(status='complete',existing_local=True,local_snapshot=snapshot,size=snapshot['size'])
+                    record.update(status='complete',existing_local=True,local_snapshot=snapshot,
+                                  size=snapshot['size'],source_checksum_status='existing-unverified')
                 elif matches(record,target):record['status']='complete'
                 elif record.get('status') in ('complete','ready'):record['status']='pending'
             elif record.get('status')=='complete' or record.get('existing_local'):

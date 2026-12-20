@@ -30,6 +30,9 @@ from pixiv_core.session import has_login_cookie
 from pixiv_core.persistent_auth import load_cookie_jar, save_cookie_jar, clear_saved_auth
 from pixiv_core.downloader import PixivDownloader as ImageTransfer, MAX_IMAGE_BYTES
 from static_download_plan import clean_component
+from stream_resume import (ByteProgress, InvalidRange, clear_partial, enforce_chunk_size,
+                           ensure_complete, headers_for_range, partial_offset, response_range,
+                           transfer_checkpoint)
 
 _PROFILE = re.compile(r'/users/([1-9][0-9]{0,19})(?:/artworks|/illustrations|/manga)?/?$')
 _ARTWORK = re.compile(r'/artworks/([1-9][0-9]{0,19})/?$')
@@ -601,7 +604,13 @@ class PixivQueuePreparationWorker(QThread):
                                       status='pending', direct=False, sequence=asset['index'], number=asset.get('number'), preassigned=True)
                         job['files'].append(record)
                     snapshot = local_file_snapshot(target)
-                    if snapshot is not None:
+                    if record.get('status') == 'ready':
+                        # Complete-but-uncommitted bytes remain owned by the
+                        # checkpoint. Recovery validates both paths before a move.
+                        pass
+                    elif record.get('status') == 'complete' and matches(record, target):
+                        pass
+                    elif snapshot is not None:
                         record.update(status='complete', existing_local=True, local_snapshot=snapshot, size=snapshot['size'])
                     else:
                         record['status'] = 'pending'
@@ -650,77 +659,77 @@ class PixivDownloadWorker(QThread):
         for attempt in range(4):
             _cancelled(self.isInterruptionRequested)
             try:
-                offset = part.stat().st_size if part.exists() else 0
+                offset = partial_offset(part, record)
                 if offset > MAX_IMAGE_BYTES:
-                    raise ValueError('Invalid Pixiv partial file size.')
-                headers = {'Referer': record['post_url']}
-                if offset:
-                    headers['Range'] = f'bytes={offset}-'
-                    if record.get('etag') or record.get('last_modified'):
-                        headers['If-Range'] = record.get('etag') or record['last_modified']
+                    raise InvalidRange('Invalid Pixiv partial file size.')
+                headers = {'Referer': record['post_url'], **headers_for_range(offset, record)}
                 client._throttle_request()
                 with client.session.get(record['url'], headers=headers,
                                         stream=True, timeout=(10, 25), allow_redirects=False) as response:
-                    if response.status_code == 416 and offset:
-                        part.unlink(missing_ok=True)
-                        continue
-                    response.raise_for_status()
                     if 300 <= response.status_code < 400:
                         raise ValueError('Pixiv original redirected unexpectedly.')
-                    content = str(response.headers.get('Content-Type') or '').lower()
+                    framing = response_range(response, offset, record, max_size=MAX_IMAGE_BYTES)
+                    content = next((str(v).lower() for k, v in response.headers.items()
+                                    if k.lower() == 'content-type'), '')
                     if 'text/html' in content or 'application/json' in content:
-                        raise ValueError('Pixiv 原图响应不是图片。')
-                    length = int(response.headers.get('Content-Length') or 0)
-                    if length < 0 or length > MAX_IMAGE_BYTES:
-                        raise ValueError('Pixiv original exceeds the image size limit.')
-                    expected = length
-                    if response.status_code == 206:
-                        match = re.fullmatch(r'bytes (\d+)-(\d+)/(\d+)', str(response.headers.get('Content-Range') or ''))
-                        if not match or int(match.group(1)) != offset or int(match.group(3)) > MAX_IMAGE_BYTES:
-                            part.unlink(missing_ok=True)
-                            raise ValueError('Pixiv 断点响应与原文件不匹配。')
-                        total = int(match.group(3))
-                        if int(match.group(2)) < offset or int(match.group(2)) != total - 1:
-                            raise ValueError('Pixiv 原图范围不完整。')
-                    else:
-                        offset = 0
-                        total = length
-                    received = offset
+                        raise InvalidRange('Pixiv 原图响应不是图片。')
+                    if not framing.offset:
+                        clear_partial(part, record)
+                    received = framing.offset
                     digest = hashlib.sha256()
-                    if offset:
+                    if framing.offset:
                         with part.open('rb') as existing:
                             while chunk := existing.read(256 * 1024):
                                 _cancelled(self.isInterruptionRequested)
                                 digest.update(chunk)
-                    record['etag'] = str(response.headers.get('ETag') or '')
-                    record['last_modified'] = str(response.headers.get('Last-Modified') or '')
-                    with part.open('ab' if offset else 'wb') as stream:
+                    transfer_checkpoint(record, framing)
+                    self.journal.save(job, dirty_records=[record])
+                    self.progress.emit(target.name, received, framing.total)
+                    progress = ByteProgress(received)
+                    with part.open('ab' if framing.offset else 'wb') as stream:
                         for chunk in response.iter_content(256 * 1024):
                             _cancelled(self.isInterruptionRequested)
                             if not chunk:
                                 continue
-                            received += len(chunk)
-                            if received > MAX_IMAGE_BYTES:
-                                raise ValueError('Pixiv original exceeds the image size limit.')
+                            received = enforce_chunk_size(framing, received, len(chunk), MAX_IMAGE_BYTES)
                             stream.write(chunk)
                             digest.update(chunk)
-                            self.progress.emit(target.name, min(received, 2_147_483_647), min(total, 2_147_483_647))
-                    if not received or (expected and not response.headers.get('Content-Encoding') and received - offset != expected):
-                        raise requests.exceptions.ChunkedEncodingError('Incomplete Pixiv original')
-                # Workers never allocate a suffix or renumber. An unexpected
-                # competing file is preserved and surfaced for an explicit retry.
-                if target.exists():
-                    raise FileExistsError('Preassigned Pixiv target appeared while downloading.')
-                from resumable_worker import move_exclusive
-                move_exclusive(part, target)
-                record.update(status='complete', size=received, sha256=digest.hexdigest())
+                            if progress.ready(received):
+                                self.progress.emit(target.name, received, framing.total)
+                    ensure_complete(framing, received)
+                record.update(status='ready', size=received, sha256=digest.hexdigest())
                 record.pop('existing_local', None)
+                record.pop('local_snapshot', None)
+                self.journal.save(job, dirty_records=[record])
+                _cancelled(self.isInterruptionRequested)
+                self._finalize_ready(job, record)
+                self.progress.emit(target.name, received, framing.total or received)
                 return
+            except InvalidRange:
+                clear_partial(part, record)
+                self.journal.save(job, dirty_records=[record])
+                if attempt == 3:
+                    raise
             except (OSError, requests.RequestException, ValueError) as error:
                 if attempt == 3 or not ImageTransfer._retryable(error):
                     raise
                 self._wait(min(15, 1.5 * 2 ** attempt))
         raise requests.exceptions.ChunkedEncodingError('Pixiv original could not be resumed')
+
+    def _finalize_ready(self, job, record):
+        from resumable_worker import move_exclusive
+        target = inside(job['config']['folder'], record['target'])
+        part = inside(job['config']['folder'], record['part'])
+        if target.exists():
+            if not matches(record, target):
+                raise FileExistsError('Preassigned Pixiv target appeared while downloading.')
+            part.unlink(missing_ok=True)
+        else:
+            if not matches(record, part):
+                raise ValueError('The completed Pixiv partial file has changed.')
+            move_exclusive(part, target)
+        record['status'] = 'complete'
+        self.journal.save(job, dirty_records=[record])
 
     def run(self):
         job = None
@@ -733,6 +742,12 @@ class PixivDownloadWorker(QThread):
             with self.plugin.client() as client:
                 for record in job['files']:
                     _cancelled(self.isInterruptionRequested)
+                    if record.get('status') == 'ready':
+                        if Path(record['target']).exists() or matches(record, record['part']):
+                            self._finalize_ready(job, record)
+                        else:
+                            clear_partial(inside(job['config']['folder'], record['part']), record)
+                            record['status'] = 'pending'
                     if record.get('status') == 'complete' and matches(record):
                         completed += 1
                         self.file_progress.emit(completed, total)

@@ -49,6 +49,8 @@ class Session:
         self.file_urls=file_urls or [FILE]; self.interrupt_file=interrupt_file
     def get(self,url,**kwargs):
         self.calls.append((url,kwargs))
+        if url.startswith('https://pawchive.pw/api/v1/'):
+            return Response(status=404)
         if url==PROFILE:
             html='<article class="post-card"><a href="'+POST+'">post</a><time class="timestamp" datetime="2026-11-01"></time><div class="post-card__header">Fixture</div></article>'
             return Response(html.encode())

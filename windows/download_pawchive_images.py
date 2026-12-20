@@ -6,6 +6,7 @@ import time
 import tempfile
 import shutil
 import sqlite3
+import os
 import sys, random, math, uuid
 import requests
 from bs4 import BeautifulSoup
@@ -287,7 +288,16 @@ class _LegacyWorker(QThread):
         session=None
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
-            s=session=requests.Session(); s.headers['User-Agent']=USER_AGENT
+            from http_sessions import create_session
+            from stream_resume import (headers_for_range, response_range, partial_offset,
+                transfer_checkpoint, clear_partial, enforce_chunk_size, ensure_complete,
+                InvalidRange, ByteProgress)
+            from pawchive_integrity import (IntegrityMismatch, asset_path,
+                fetch_post_checksums, verify_file)
+            def interrupted():
+                if self.isInterruptionRequested():
+                    raise RuntimeError(self.text['cancelled'])
+            s=session=create_session(user_agent=USER_AGENT, timeout=(20,45), adapter_retries=0)
             posts=[]; offset=0; visited=set()
             while True:
                 if self.isInterruptionRequested(): raise RuntimeError(self.text['cancelled'])
@@ -328,6 +338,7 @@ class _LegacyWorker(QThread):
                     if u.startswith(('https://file.pawchive.pw/','https://n2.pawchive.pw/')) and u not in link_urls:
                         name=attachment_name(a, fallback=f'image_{len(links) + 1}.jpg' if not direct else f'attachment_{len(links) + 1}.bin')
                         link_urls.add(u); links.append((u,name,direct))
+                checksums, _ = fetch_post_checksums(s,post_url,interrupted) if links else ({}, '')
                 for j,(url,name,direct) in enumerate(links,1):
                     if j == 1:
                         self.file_progress.emit(0, len(links))
@@ -368,7 +379,13 @@ class _LegacyWorker(QThread):
                             target=unique_path(dest,safe_path_component(f'({safe}) - {name}',fallback=name,limit=240))
                         else:
                             target=unique_path(dest,name)
-                    temp=target.with_name(target.name+'.part'); current_temp=temp
+                    # Only resume data this worker created for this exact URL.
+                    fd, temporary_name = tempfile.mkstemp(prefix='.pawchive-legacy-', suffix='.part', dir=dest)
+                    os.close(fd)
+                    temp=Path(temporary_name); current_temp=temp
+                    checkpoint={}
+                    expected=checksums.get(asset_path(url))
+                    checksum_failures=0
                     ext=Path(urlparse(url).path).suffix.lower()
                     # Large/non-image direct attachments are more likely to be rate limited.
                     # Keep them serial and add a modest randomized cooldown between attempts.
@@ -376,34 +393,46 @@ class _LegacyWorker(QThread):
                     if direct_file and saved:
                         self.wait_interruptibly(random.uniform(1.8,3.8))
                     last_error=None; content_type=''
-                    for attempt in range(1,5):
+                    for attempt in range(1,6):
                         try:
                             if direct_file and attempt>1: self.wait_interruptibly(min(18,3*(2**(attempt-2))+random.uniform(.5,2.5)))
-                            headers={'Referer':post_url,'Accept':'*/*'}
+                            requested = partial_offset(temp, checkpoint)
+                            headers={'Referer':post_url,'Accept':'*/*', **headers_for_range(requested, checkpoint)}
                             with s.get(url,stream=True,timeout=(20,45),headers=headers) as image:
-                                image.raise_for_status()
+                                framing = response_range(image, requested, checkpoint)
+                                transfer_checkpoint(checkpoint, framing)
                                 content_type=image.headers.get('content-type','')
-                                size=int(image.headers.get('content-length') or 0); received=0
-                                self.progress.emit(f'({post_index}/{total}) {safe} / {target.name}',0,size)
-                                last_progress=0.0
-                                with temp.open('wb') as f:
+                                size=framing.total; received=framing.offset
+                                self.progress.emit(f'({post_index}/{total}) {safe} / {target.name}',received,size)
+                                progress=ByteProgress(received)
+                                with temp.open('ab' if framing.offset else 'wb') as f:
                                     for chunk in image.iter_content(131072):
                                         if self.isInterruptionRequested(): raise RuntimeError(self.text['cancelled'])
                                         if chunk:
-                                            f.write(chunk); received+=len(chunk)
-                                            now=time.monotonic()
-                                            if now-last_progress>=.08:
+                                            received=enforce_chunk_size(framing, received, len(chunk))
+                                            f.write(chunk)
+                                            if progress.ready(received):
                                                 self.progress.emit(f'({post_index}/{total}) {safe} / {target.name}',received,size)
-                                                last_progress=now
+                                ensure_complete(framing, received)
+                                verify_file(temp, expected, interrupted)
                                 self.progress.emit(f'({post_index}/{total}) {safe} / {target.name}',received,size)
                             if not valid_download(temp,Path(target.name).suffix,content_type):
-                                raise ValueError(self.text['bad_content'].format(content_type=content_type or self.text['unknown']))
-                            temp.replace(target); last_error=None; break
+                                raise InvalidRange(self.text['bad_content'].format(content_type=content_type or self.text['unknown']))
+                            from resumable_worker import move_exclusive
+                            move_exclusive(temp, target); last_error=None; break
+                        except IntegrityMismatch as exc:
+                            last_error=exc
+                            clear_partial(temp,checkpoint)
+                            checksum_failures+=1
+                            if checksum_failures>=2:
+                                self.terminal_integrity_failure=True
+                                raise
                         except (requests.RequestException, OSError, ValueError) as exc:
                             last_error=exc
-                            try: temp.unlink(missing_ok=True)
-                            except OSError: pass
-                            if attempt<4: self.wait_interruptibly(1.5*attempt)
+                            if isinstance(exc, (InvalidRange, ValueError)):
+                                clear_partial(temp, checkpoint)
+                            if attempt>=4: break
+                            self.wait_interruptibly(1.5*attempt)
                     if last_error is not None:
                         self.progress.emit(self.text['download_failed'].format(title=safe,filename=target.name,error=last_error),len(visited),total)
                         raise RuntimeError(self.text['album_failed'].format(title=safe))
@@ -439,7 +468,7 @@ class _LegacyWorker(QThread):
             if current_temp:
                 try: current_temp.unlink(missing_ok=True)
                 except OSError: pass
-            if self.current_album and self.created_album:
+            if self.current_album and self.created_album and not getattr(self,'terminal_integrity_failure',False):
                 shutil.rmtree(self.current_album,ignore_errors=True)
             self.failed.emit(str(e))
         finally:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import os
 import re
 import time
 import json
@@ -8,6 +10,10 @@ from typing import Callable
 from urllib.parse import urlparse
 
 import requests
+from http_sessions import create_session
+from stream_resume import (ByteProgress, InvalidRange, clear_partial, enforce_chunk_size,
+                           ensure_complete, headers_for_range, partial_offset, response_range,
+                           transfer_checkpoint)
 
 from .config import DEFAULT_USER_AGENT
 from .models import DownloadOptions, DownloadResult, Illustration
@@ -85,6 +91,38 @@ def _save_manifest(root: Path, files: dict[str, dict[str, object]]) -> None:
     temporary.replace(path)
 
 
+def _partial_paths(target, candidate):
+    from download_journal import inside
+    target = target.resolve()
+    token = hashlib.sha256((target.name + '\0' + candidate).encode()).hexdigest()[:24]
+    part = inside(target.parent, target.parent / f'.pixiv-standalone-{token}.part')
+    sidecar = inside(target.parent, part.with_suffix('.resume.json'))
+    return part, sidecar
+
+
+def _read_checkpoint(part, sidecar):
+    try:
+        if sidecar.stat().st_size > 8192:
+            raise ValueError('Invalid partial checkpoint size.')
+        saved = json.loads(sidecar.read_text(encoding='utf-8'))
+        if not isinstance(saved, dict):
+            raise ValueError('Invalid partial checkpoint.')
+        return saved
+    except (OSError, ValueError):
+        part.unlink(missing_ok=True)
+        return {}
+
+
+def _write_checkpoint(sidecar, checkpoint):
+    from download_journal import inside
+    temporary = inside(sidecar.parent, sidecar.with_suffix('.tmp'))
+    with temporary.open('w', encoding='utf-8') as stream:
+        json.dump(checkpoint, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(sidecar)
+
+
 def compact_numbered_files(folder: str | Path, start_number: int = 1) -> int:
     """Close gaps in plain numbered image files while preserving their order."""
     root = Path(folder)
@@ -143,7 +181,8 @@ class PixivDownloader:
         retry_backoff: float = 0.8,
         stream_timeout: tuple[float, float] = (15, 45),
     ):
-        self.session = session or requests.Session()
+        self.session = session or create_session(user_agent=DEFAULT_USER_AGENT,
+                                                  timeout=stream_timeout, adapter_retries=0)
         self.session.headers.setdefault("User-Agent", DEFAULT_USER_AGENT)
         self.session.headers.setdefault("Referer", "https://www.pixiv.net/")
         self.delay = max(0.0, float(delay))
@@ -252,7 +291,6 @@ class PixivDownloader:
                 if progress_callback is not None:
                     progress_callback(index, len(urls), name)
                 continue
-            temporary = target.with_name(target.name + ".part")
             completed = False
             stopped = False
             last_error: BaseException | None = None
@@ -261,41 +299,55 @@ class PixivDownloader:
             if fallback and fallback != url:
                 candidates.append(fallback)
             for candidate_index, candidate in enumerate(candidates):
+                temporary, sidecar = _partial_paths(target, candidate)
+                checkpoint = _read_checkpoint(temporary, sidecar)
                 candidate_error: BaseException | None = None
                 for attempt in range(self.retries + 1):
                     try:
-                        temporary.unlink(missing_ok=True)
+                        offset = partial_offset(temporary, checkpoint)
+                        if offset > MAX_IMAGE_BYTES:
+                            raise InvalidRange('The saved image is too large.')
                         with self.session.get(
                             candidate,
-                            headers={"Referer": illustration.artwork_url},
+                            headers={"Referer": illustration.artwork_url, **headers_for_range(offset, checkpoint)},
                             stream=True,
                             timeout=self.stream_timeout,
+                            allow_redirects=False,
                         ) as response:
-                            response.raise_for_status()
-                            content_type = (response.headers.get("content-type") or "").lower()
+                            if 300 <= response.status_code < 400:
+                                raise ValueError('Pixiv original redirected unexpectedly.')
+                            framing = response_range(response, offset, checkpoint, max_size=MAX_IMAGE_BYTES)
+                            content_type = next((str(v).lower() for k, v in response.headers.items()
+                                                 if k.lower() == 'content-type'), '')
                             if "text/html" in content_type or "application/json" in content_type:
-                                raise ValueError("远程响应不是图片文件")
-                            length = int(response.headers.get("content-length") or 0)
-                            if length < 0 or length > MAX_IMAGE_BYTES:
-                                raise ValueError("远程图片超过安全大小限制")
-                            received = 0
-                            with temporary.open("wb") as stream:
+                                raise InvalidRange("远程响应不是图片文件")
+                            if not framing.offset:
+                                clear_partial(temporary, checkpoint)
+                            transfer_checkpoint(checkpoint, framing)
+                            _write_checkpoint(sidecar, checkpoint)
+                            received = framing.offset
+                            progress = ByteProgress(received)
+                            if progress_callback is not None and received:
+                                progress_callback(index - 1, len(urls), f"{name} · 已接收 {received / 1048576:.1f} MB")
+                            with temporary.open("ab" if framing.offset else "wb") as stream:
                                 for chunk in response.iter_content(256 * 1024):
                                     if stop_event is not None and stop_event.is_set():
                                         raise InterruptedError
                                     if chunk:
-                                        received += len(chunk)
-                                        if received > MAX_IMAGE_BYTES:
-                                            raise ValueError("远程图片超过安全大小限制")
+                                        received = enforce_chunk_size(framing, received, len(chunk), MAX_IMAGE_BYTES)
                                         stream.write(chunk)
-                                        if progress_callback is not None:
+                                        if progress_callback is not None and progress.ready(received):
                                             progress_callback(
                                                 index - 1, len(urls),
                                                 f"{name} · 已接收 {received / 1048576:.1f} MB",
                                             )
-                            if received == 0:
-                                raise ValueError("远程图片为空")
-                        temporary.replace(target)
+                            ensure_complete(framing, received)
+                        if options.overwrite or legacy_untracked:
+                            temporary.replace(target)
+                        else:
+                            from resumable_worker import move_exclusive
+                            move_exclusive(temporary, target)
+                        sidecar.unlink(missing_ok=True)
                         result.files.append(target)
                         if options.number_files:
                             manifest[url]={"name":target.name,"order":number}
@@ -303,15 +355,16 @@ class PixivDownloader:
                         completed = True
                         break
                     except InterruptedError:
-                        temporary.unlink(missing_ok=True)
                         stopped = True
                         candidate_error = RuntimeError("用户已停止下载")
                         break
                     except (OSError, requests.RequestException, ValueError) as error:
-                        temporary.unlink(missing_ok=True)
+                        if isinstance(error, InvalidRange):
+                            clear_partial(temporary, checkpoint)
+                            sidecar.unlink(missing_ok=True)
                         candidate_error = error
                         last_error = error
-                        if self._retryable(error) and attempt < self.retries:
+                        if (self._retryable(error) or isinstance(error, InvalidRange)) and attempt < self.retries:
                             if self.retry_backoff:
                                 time.sleep(self.retry_backoff * (2**attempt))
                             continue
@@ -321,6 +374,8 @@ class PixivDownloader:
                 status = getattr(getattr(candidate_error, "response", None), "status_code", None)
                 if candidate_index + 1 >= len(candidates) or status != 404:
                     break
+                clear_partial(temporary, checkpoint)
+                sidecar.unlink(missing_ok=True)
             if stopped:
                 result.errors.append("用户已停止下载")
             elif not completed:
