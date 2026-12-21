@@ -1842,7 +1842,7 @@ class App(QWidget):
         install_preferences(self)
         from update_checker import install_update_checker
         self.update_controller=install_update_checker(self,self.update_button,services.store if services else None,
-            current_version='v1.5',manual_button=self.check_updates_button,
+            manual_button=self.check_updates_button,
             delay_ms=None if QApplication.platformName()=='offscreen' else 1800)
         install_window_chrome(self, title=TEXT[self.lang]['title'])
         from acrylic_background import AcrylicBackground

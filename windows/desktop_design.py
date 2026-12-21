@@ -1058,7 +1058,7 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     w.title_row.addWidget(w.heading)
     w.title_row.addStretch()
     brand.addLayout(w.title_row)
-    w.edition = text_label('DESKTOP  /  1.6 PREVIEW', 'edition')
+    w.edition = text_label('DESKTOP  /  1.6', 'edition')
     brand.addWidget(w.edition)
     identity.addLayout(brand,1)
     w.reward_badge = RewardBadge()
