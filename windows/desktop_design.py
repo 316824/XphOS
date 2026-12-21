@@ -967,14 +967,27 @@ class RewardBadge(QLabel):
         self.setObjectName('rewardBadge')
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Preferred)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.setMargin(2)
+        self._caption = ''
+        self._portrait = False
 
     def setText(self, text):
         self.setAccessibleName(text)
         self.setVisible(bool(text))
-        caption = text.removeprefix('✦ ')
-        if self.fontMetrics().horizontalAdvance(caption) > 112:
+        self._caption = text.removeprefix('✦ ')
+        self._update_caption()
+
+    def set_portrait_mode(self, portrait):
+        self._portrait = bool(portrait)
+        height_policy = (QSizePolicy.Policy.Preferred if self._portrait
+                         else QSizePolicy.Policy.Fixed)
+        self.setSizePolicy(QSizePolicy.Policy.Fixed, height_policy)
+        self._update_caption()
+
+    def _update_caption(self):
+        caption = self._caption
+        if self._portrait and self.fontMetrics().horizontalAdvance(caption) > 112:
             caption = caption.replace(' · ', '\n', 1)
         super().setText(caption)
 
@@ -997,6 +1010,32 @@ class RewardBadge(QLabel):
             painter.end()
 
 
+class WorkspaceHeader(QBoxLayout):
+    """Keep full labels and controls visible even in compact wide windows."""
+    def __init__(self, window):
+        super().__init__(QBoxLayout.Direction.LeftToRight)
+        self.setSpacing(10)
+        window.installEventFilter(self)
+
+    def reflow(self, window):
+        if self.count() != 2:
+            return
+        margins = window.layout().contentsMargins()
+        available = window.contentsRect().width() - margins.left() - margins.right()
+        required = self.itemAt(0).minimumSize().width() + self.spacing()
+        required += self.itemAt(1).minimumSize().width()
+        stacked = window.portrait_mode or required > available
+        direction = (QBoxLayout.Direction.TopToBottom if stacked
+                     else QBoxLayout.Direction.LeftToRight)
+        if self.direction() != direction:
+            self.setDirection(direction)
+
+    def eventFilter(self, watched, event):
+        if event.type() in (QEvent.Type.Resize, QEvent.Type.LayoutRequest, QEvent.Type.Show):
+            self.reflow(watched)
+        return False
+
+
 def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
                     RainbowProgress, RainbowCredit, languages, icon_path):
     # Keep the two primary panels in one box layout so they can be switched
@@ -1005,8 +1044,7 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     root = QVBoxLayout(w)
     root.setContentsMargins(30, 24, 30, 18)
     root.setSpacing(20)
-    w.header_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
-    w.header_layout.setSpacing(10)
+    w.header_layout = WorkspaceHeader(w)
     identity = QHBoxLayout()
     identity.setSpacing(10)
     w.header_layout.addLayout(identity,1)
@@ -1024,6 +1062,7 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     brand.addWidget(w.edition)
     identity.addLayout(brand,1)
     w.reward_badge = RewardBadge()
+    w.reward_badge.set_portrait_mode(w.portrait_mode)
     identity.addWidget(w.reward_badge)
     header = QHBoxLayout()
     header.setSpacing(8)
@@ -1099,13 +1138,6 @@ def build_interface(w, *, ThemeSwitch, SoftComboBox, GlowButton, GlowCheckBox,
     header.addWidget(w.background_controls)
     w.theme = ThemeSwitch(w.apply_theme)
     header.addWidget(w.theme)
-    w.acrylic_button = QPushButton()
-    w.acrylic_button.setObjectName('toolButton')
-    w.acrylic_button.setFixedSize(40, 40)
-    w.acrylic_button.setCheckable(True)
-    w.acrylic_button.setEnabled(False)
-    w.acrylic_button.setIconSize(QSize(18, 18))
-    header.addWidget(w.acrylic_button)
     w.clear_cache = QPushButton()
     w.clear_cache.setObjectName('toolButton')
     w.clear_cache.setFixedSize(40, 40)
@@ -1530,10 +1562,10 @@ def set_layout_mode(w, portrait):
     """
     portrait = bool(portrait)
     w.portrait_mode = portrait
-    # In portrait mode the badge shares a row with the title, keeping the
-    # toolbar reachable without squeezing either end of the badge text.
-    w.header_layout.setDirection(QBoxLayout.Direction.TopToBottom if portrait
-                                 else QBoxLayout.Direction.LeftToRight)
+    w.reward_badge.set_portrait_mode(portrait)
+    # Portrait always uses two header rows. A compact wide window may also
+    # need two header rows, but its badge remains a single line.
+    w.header_layout.reflow(w)
     layout = getattr(w, 'content_layout', None)
     if layout is not None:
         layout.setDirection(QBoxLayout.Direction.TopToBottom if portrait
@@ -1623,7 +1655,7 @@ def apply_style(w, dark, skin='default'):
     w.setStyleSheet(f'''
         QWidget {{background:transparent;color:{p['text']};font-family:"Segoe UI","Microsoft YaHei UI";font-size:14px;}}
         QWidget#appRoot,QDialog {{background:{p['bg']};}}
-        QWidget#appRoot[acrylicBackground="true"] {{background:#000000;}}
+        QWidget#appRoot[acrylicBackground="true"] {{background:transparent;}}
         QLabel {{background:transparent;border:0;padding:0;}}
         QLabel#brand {{font-family:Georgia,"Palatino Linotype";font-size:27px;font-weight:600;letter-spacing:.3px;}}
         QLabel#muted {{color:{p['muted']};font-size:12px;}}

@@ -60,14 +60,24 @@ class WindowModeTests(unittest.TestCase):
                     self.app.processEvents()
                     self.assertIn(level, badge.text())
                     self.assertIn(title, badge.text())
+                    if portrait:
+                        caption = f'{level} · {title}'
+                        expected = (caption.replace(' · ', '\n', 1)
+                                    if badge.fontMetrics().horizontalAdvance(caption) > 112 else caption)
+                        self.assertEqual(badge.text(), expected)
+                    else:
+                        self.assertEqual(badge.text(), f'{level} · {title}')
+                        self.assertEqual(badge.height(), badge.sizeHint().height())
                     for line in badge.text().splitlines():
                         self.assertGreaterEqual(badge.contentsRect().width(),
                                                 badge.fontMetrics().horizontalAdvance(line) + 2)
                     self.assertGreaterEqual(badge.height(), badge.sizeHint().height())
                     self.assertFalse(badge.grab().isNull())
                     for widget in (window.heading, window.artist_cards_button, window.language):
-                        self.assertFalse(badge.geometry().intersects(widget.geometry()))
-                        self.assertTrue(window.rect().contains(widget.geometry()))
+                        bounds = widget.rect().translated(widget.mapTo(window, QPoint()))
+                        self.assertFalse(badge.geometry().intersects(bounds))
+                        self.assertTrue(window.rect().contains(bounds))
+                    self.assertTrue(window.rect().contains(badge.geometry()))
 
     def test_expanded_window_blocks_portrait_until_restored(self):
         for expand in (self.window.showMaximized, self.window.showFullScreen):

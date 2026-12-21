@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QSettings
 from PySide6.QtWidgets import QApplication
 
-from acrylic_background import PREFERENCE
+from acrylic_background import (WM_SETTINGCHANGE, WindowsAcrylic, ACCENT_DISABLED,
+                                ACCENT_ENABLE_ACRYLICBLURBEHIND)
 from background_store import BackgroundStore
 import download_pawchive_images as desktop
 
@@ -36,7 +37,6 @@ class AcrylicBackgroundTests(unittest.TestCase):
         self.app.processEvents()
         self.window.acrylic_background.timer.stop()
         self.native.reset_mock()
-        self.button = self.window.acrylic_button
         self.controller = self.window.acrylic_background
 
     def tearDown(self):
@@ -46,61 +46,61 @@ class AcrylicBackgroundTests(unittest.TestCase):
         self.app.processEvents()
         self.directory.cleanup()
 
-    def test_activation_is_native_and_toggle_and_theme_settings_persist(self):
-        self.assertTrue(self.button.isEnabled())
-        self.assertFalse(self.button.isChecked())
-        self.button.click()
+    def test_activation_is_automatic_and_theme_follows_system(self):
+        self.assertFalse(hasattr(self.window, 'acrylic_button'))
         self.assertTrue(self.controller.active)
         self.assertTrue(self.window.property('acrylicBackground'))
         self.assertTrue(self.window.mask().isEmpty())
-        self.assertTrue(self.settings.value(PREFERENCE, False, type=bool))
-        self.native.apply.assert_called_once_with(int(self.window.winId()), True)
         self.window.apply_theme(False)
         self.native.apply.assert_called_with(int(self.window.winId()), False)
-        self.button.click()
+        self.native.available.return_value = False
+        # An actual Windows setting change queues a refresh into the GUI loop.
+        from ctypes import addressof, wintypes
+        message = wintypes.MSG()
+        message.message = WM_SETTINGCHANGE
+        self.controller.native_message(b'windows_generic_MSG', addressof(message))
+        self.app.processEvents()
         self.assertFalse(self.controller.active)
         self.assertFalse(self.window.property('acrylicBackground'))
         self.assertFalse(self.window.mask().isEmpty())
-        self.assertFalse(self.settings.value(PREFERENCE, True, type=bool))
         self.native.remove.assert_called_once_with(int(self.window.winId()))
+        self.native.available.return_value = True
+        self.controller.native_message(b'windows_generic_MSG', addressof(message))
+        self.app.processEvents()
+        self.assertTrue(self.controller.active)
+        self.native.apply.assert_called_with(int(self.window.winId()), False)
 
-    def test_custom_configuration_and_reward_skin_disable_without_losing_preference(self):
-        self.button.click()
+    def test_custom_configuration_and_reward_skin_take_precedence(self):
         self.window.background_store = store = Mock(spec=BackgroundStore)
         store.has_custom.return_value = True
         store.mode.return_value = 'default'
         store.page_config.return_value = None
         self.window.refresh_background_controls()
-        self.assertFalse(self.button.isEnabled())
         self.assertFalse(self.controller.active)
-        self.assertTrue(self.settings.value(PREFERENCE, False, type=bool))
         store.has_custom.return_value = False
         store.mode.return_value = 'reward'
         self.window.refresh_background_controls()
-        self.assertFalse(self.button.isEnabled())
+        self.assertFalse(self.controller.active)
         store.mode.return_value = 'default'
         self.window.reward_skin = 'ocean'
         self.window.refresh_background_controls()
-        self.assertFalse(self.button.isEnabled())
+        self.assertFalse(self.controller.active)
         self.window.reward_skin = 'default'
         self.window.refresh_background_controls()
-        self.assertTrue(self.button.isEnabled())
         self.assertTrue(self.controller.active)
 
     def test_unavailable_or_failed_native_material_keeps_opaque_root(self):
         self.native.available.return_value = False
         self.window.refresh_background_controls()
-        self.assertFalse(self.button.isEnabled())
         self.assertFalse(bool(self.window.property('acrylicBackground')))
         self.native.available.return_value = True
         self.native.apply.return_value = False
         self.window.refresh_background_controls()
-        self.button.click()
         self.assertFalse(self.controller.active)
         self.assertFalse(bool(self.window.property('acrylicBackground')))
-        self.assertFalse(self.button.isChecked())
+        self.assertFalse(self.window.mask().isEmpty())
 
-    def test_new_button_adjacent_and_inside_workspace_at_narrow_width(self):
+    def test_remaining_theme_controls_inside_workspace_at_narrow_width(self):
         for portrait, width in ((False, 900), (False, 1180), (True, 640), (True, 820)):
             self.window.set_layout_mode(portrait)
             self.window.resize(width, 740)
@@ -109,12 +109,38 @@ class AcrylicBackgroundTests(unittest.TestCase):
                     self.window.set_lang(language)
                     self.window.background_controls.show()
                     self.app.processEvents()
-                    bounds = self.button.rect().translated(self.button.mapTo(self.window, QPoint()))
                     theme = self.window.theme.rect().translated(self.window.theme.mapTo(self.window, QPoint()))
                     clear = self.window.clear_cache.rect().translated(self.window.clear_cache.mapTo(self.window, QPoint()))
-                    self.assertTrue(self.window.rect().contains(bounds))
-                    self.assertLess(theme.right(), bounds.left())
-                    self.assertLess(bounds.right(), clear.left())
+                    self.assertTrue(self.window.rect().contains(theme))
+                    self.assertTrue(self.window.rect().contains(clear))
+                    self.assertLess(theme.right(), clear.left())
+
+    def test_old_manual_switch_no_longer_controls_default(self):
+        self.settings.setValue('ui/desktop_acrylic', False)
+        self.controller.refresh()
+        self.assertTrue(self.controller.active)
+
+    def test_window_move_does_not_reconfigure_composition(self):
+        self.window.move(self.window.x() + 20, self.window.y() + 20)
+        self.app.processEvents()
+        self.native.apply.assert_not_called()
+
+
+class NativeAcrylicPolicyTests(unittest.TestCase):
+    def test_accent_applied_with_different_tints_and_disabled_on_removal(self):
+        native = WindowsAcrylic()
+        native.dwm = Mock()
+        native.user32 = Mock()
+        native.user32.GetWindowLongW.return_value = 0
+        native._set_accent = Mock(return_value=True)
+        self.assertTrue(native.apply(123, True))
+        self.assertTrue(native.apply(123, False))
+        self.assertEqual(native._set_accent.call_args_list[0].args[:2],
+                         (123, ACCENT_ENABLE_ACRYLICBLURBEHIND))
+        self.assertNotEqual(native._set_accent.call_args_list[0].args[2],
+                            native._set_accent.call_args_list[1].args[2])
+        native.remove(123)
+        native._set_accent.assert_called_with(123, ACCENT_DISABLED)
 
 
 if __name__ == '__main__':

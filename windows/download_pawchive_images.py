@@ -1870,6 +1870,12 @@ class App(QWidget):
         """Switch between the wide workspace and the stacked portrait view."""
         self.set_layout_mode(not self.portrait_mode)
 
+    def nativeEvent(self, event_type, message):
+        acrylic = getattr(self, 'acrylic_background', None)
+        if acrylic is not None:
+            acrylic.native_message(event_type, message)
+        return super().nativeEvent(event_type, message)
+
     def set_layout_mode(self, portrait):
         """Apply a layout mode without rebuilding or losing active controls."""
         portrait=bool(portrait)
