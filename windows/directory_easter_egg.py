@@ -373,12 +373,13 @@ class DirectoryCompanion(QObject):
             def completed(*args,_original=original,**kwargs):
                 result=_original(*args,**kwargs);self.observe_completion();return result
             setattr(window,name,completed)
-        if self.keepsake.cat_id:
-            self.cat.present_keepsake(self.keepsake.cat_id)
-        elif self.earned:self.cat.present('star',self.settings.value(HIDDEN,False,type=bool))
+        if self.earned:
+            if self.settings.value(HIDDEN,False,type=bool):
+                self.settings.setValue(HIDDEN,False)
+            self.cat.present('star')
         self.reposition()
     @property
-    def earned(self):return bool(self.keepsake.cat_id) or self.settings.value(EARNED,False,type=bool)
+    def earned(self):return bool(self.keepsake.first_date) or self.settings.value(EARNED,False,type=bool)
     def eventFilter(self,watched,event):
         window=self._window()
         if self._closed or window is None:return False
@@ -604,7 +605,7 @@ class DirectoryCompanion(QObject):
         if value:self.bubble.fade_out()
     @Slot()
     def on_broom(self):
-        if not self.keepsake.cat_id:self.settings.setValue(SEEN,False)
+        if not self.keepsake.first_date:self.settings.setValue(SEEN,False)
         self.bubble.fade_out()
     def _cancel_recovery(self):
         self.generation+=1;self._probe_generation+=1;self._dismiss.stop();self._celebrate.stop();self.bubble.hide()

@@ -148,11 +148,8 @@ class StarKeepsake:
         old_version = settings.value(LAST_VERSION, '')
         version = str(version)
         self._updated_first = isinstance(old_version, str) and bool(old_version) and old_version != version
-        if self.first_date:
-            self._choose_cat()
         if old_version != version:
             settings.setValue(LAST_VERSION, version)
-        if self.first_date or old_version != version:
             settings.sync()
 
     def _choose_cat(self):
@@ -164,8 +161,9 @@ class StarKeepsake:
         """Set the date once and remember this run's choice before playing it."""
         if self.cat_id is None:
             self._choose_cat()
-            self.first_date = self.now().date().isoformat()
-            self.settings.setValue(FIRST_DATE, self.first_date)
+            if not self.first_date:
+                self.first_date = self.now().date().isoformat()
+                self.settings.setValue(FIRST_DATE, self.first_date)
             self.settings.sync()
         return self.cat_id
 

@@ -127,7 +127,8 @@ class CompanionTests(unittest.TestCase):
         self.assertTrue(self.pump(lambda:self.c.state=='celebrating' and self.c._verification is None))
         self.c._earn_star();self.c._star_transition.stop();self.c._star_transition.timeout.emit();self.app.processEvents()
         self.assertTrue(self.c.earned);self.assertEqual(self.c.cat.kind,'star');return moved
-    def test_star_transforms_with_original_gift_and_restarts_with_different_cat(self):
+    def test_star_transforms_with_original_gift_and_relaunches_as_unopened_star(self):
+        from datetime import datetime
         self.earn_star()
         with patch('star_animations.animations_enabled',return_value=True):
             phases=[]
@@ -142,10 +143,41 @@ class CompanionTests(unittest.TestCase):
         self.host.clear_cache.click();self.assertTrue(self.c.earned)
         self.assertEqual(self.c.cat.cat_id,cat_id)
         self.assertTrue(self.host.settings.value(egg.SEEN,False,type=bool))
+        QTest.mouseClick(self.c.cat,Qt.MouseButton.LeftButton)
+        self.c.flush()
         another=self.make_host();restarted=egg.attach(another);another.show();self.app.processEvents()
-        self.assertTrue(restarted.earned);self.assertEqual(restarted.cat.kind,'keepsake')
+        self.assertTrue(restarted.earned);self.assertEqual(restarted.cat.kind,'star')
+        self.assertIsNone(restarted.keepsake.cat_id)
+        self.assertFalse(restarted.cat.star_hidden)
+        self.assertEqual(restarted.keepsake.count,1)
+        self.assertEqual(restarted.keepsake.first_date,first_date)
+        restarted.keepsake.now=lambda:datetime(2035,1,1,12,0)
+        with patch('star_animations.animations_enabled',return_value=True):
+            phases=[]
+            restarted.cat.motion.finished.connect(phases.append)
+            QTest.mouseClick(restarted.cat,Qt.MouseButton.LeftButton)
+            self.assertEqual(restarted.cat.motion.name,'star_burst')
+            self.assertTrue(self.pump(lambda: phases==['star_burst','pop_in'],timeout=2))
+        self.assertEqual(restarted.cat.kind,'keepsake')
         self.assertNotEqual(restarted.cat.cat_id,cat_id)
         self.assertEqual(restarted.keepsake.first_date,first_date)
+        self.assertEqual(restarted.keepsake.count,1)
+        self.assertEqual(restarted.bubble.body,egg.MESSAGES['gift'][1])
+
+    def test_hidden_unopened_star_returns_visible_on_relaunch(self):
+        self.earn_star()
+        star=self.c.cat
+        QTest.mousePress(star,Qt.MouseButton.LeftButton)
+        star._long_press()
+        QTest.mouseRelease(star,Qt.MouseButton.LeftButton)
+        self.assertTrue(self.host.settings.value(egg.HIDDEN,False,type=bool))
+        another=self.make_host();restarted=egg.attach(another);another.show();self.app.processEvents()
+        self.assertTrue(restarted.earned)
+        self.assertEqual(restarted.cat.kind,'star')
+        self.assertFalse(restarted.cat.star_hidden)
+        self.assertFalse(another.settings.value(egg.HIDDEN,True,type=bool))
+        self.assertIsNone(restarted.keepsake.cat_id)
+        self.assertEqual(restarted.keepsake.first_date,'')
 
     def test_ten_taps_two_lines_and_right_click_card(self):
         from datetime import datetime

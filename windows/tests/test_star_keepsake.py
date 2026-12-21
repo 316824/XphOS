@@ -128,6 +128,10 @@ class StarKeepsakeTests(unittest.TestCase):
             for _ in range(100):
                 settings = QSettings(path, QSettings.Format.IniFormat)
                 model = StarKeepsake(settings, 'v1.6.0', rng=chooser, clock=sim.clock, now=sim.now)
+                self.assertIsNone(model.cat_id)
+                self.assertEqual(previous, settings.value(LAST_CAT))
+                self.assertEqual(model.tap(), ())
+                model.transform()
                 self.assertNotEqual(previous, model.cat_id)
                 self.assertEqual('2026-12-20', model.first_date)
                 self.assertEqual(1, model.count)
@@ -136,10 +140,36 @@ class StarKeepsakeTests(unittest.TestCase):
                 previous = model.cat_id
             self.assertEqual(set(CAT_IDS), appearances)
 
+    def test_unopened_relaunch_does_not_rotate_or_overwrite_first_date(self):
+        settings = MemorySettings()
+        sim = Simulation(datetime(2026, 12, 20, 23, 59, 59))
+        model = make_model(settings, sim, cat='butter')
+        self.assertEqual(model.transform(), 'butter')
+        self.assertEqual(model.transform(), 'butter')
+        for _ in range(4):
+            model.tap()
+        model.flush()
+        sim.at(86400)
+        for _ in range(3):
+            unopened = make_model(settings, sim, cat='calico')
+            self.assertIsNone(unopened.cat_id)
+            self.assertEqual(unopened.tap(), ())
+            self.assertEqual(unopened.count, 4)
+            self.assertEqual(settings.value(LAST_CAT), 'butter')
+        opened = make_model(settings, sim, cat='butter')
+        self.assertNotEqual(opened.transform(), 'butter')
+        self.assertEqual(opened.transform(), opened.cat_id)
+        self.assertEqual(settings.writes[FIRST_DATE], 1)
+        self.assertEqual(settings.writes[LAST_CAT], 2)
+        self.assertEqual(opened.first_date, '2026-12-20')
+        self.assertEqual(opened.count, 4)
+
     def test_hidden_first_tap_after_upgrade_and_local_night_preserve_both_cues(self):
         settings = MemorySettings({FIRST_DATE: '2026-10-01', LAST_VERSION: 'v1.5.1'})
         sim = Simulation(datetime(2026, 12, 21, 4, 59, 57))
         model = make_model(settings, sim, version='v1.6.0')
+        self.assertEqual(model.tap(), ())
+        model.transform()
         self.assertEqual({cue.kind for cue in model.tap()}, {'update', 'night'})
         sim.at(.5)
         self.assertEqual(model.tap(), ())
@@ -152,6 +182,7 @@ class StarKeepsakeTests(unittest.TestCase):
         self.assertEqual([cue.kind for cue in model.tap()], ['night'])
         model.flush()
         next_run = make_model(settings, sim, version='v1.6.0')
+        next_run.transform()
         self.assertNotIn('update', [cue.kind for cue in next_run.tap()])
         first_install = make_model(simulation=Simulation())
         first_install.transform()
@@ -181,6 +212,7 @@ class StarKeepsakeTests(unittest.TestCase):
             model.flush()
         self.assertEqual(set(settings.value(TEN_USED)), set(CAT_IDS))
         model = make_model(settings, sim, 'butter')
+        model.transform()
         self.assertEqual(model.cat_id, 'butter')
         self.assertFalse(any(cue.kind == 'ten' for n in range(10)
                              for cue in (sim.at(80 + n * .1) or model.tap())))
