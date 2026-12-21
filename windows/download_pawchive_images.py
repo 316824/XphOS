@@ -12,7 +12,7 @@ import requests
 from bs4 import BeautifulSoup
 from PySide6.QtCore import QEvent, Qt, QThread, Signal, QTimer, QPointF, QRect, QRectF, QEasingCurve, QPropertyAnimation, Property, QSettings, QUrl, QSize
 from PySide6.QtGui import QColor, QPainter, QPen, QBrush, QRadialGradient, QFont, QPixmap, QIcon, QLinearGradient, QGradient, QFontMetricsF, QPainterPath, QDesktopServices
-from glass_ui import GlassDialog
+from glass_ui import GlassDialog, GlassMessageBox
 from control_effects import IndicatorCheckBox
 from PySide6.QtWidgets import (QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QLineEdit, QPushButton, QFileDialog, QComboBox, QTextEdit, QFrame,
@@ -2461,7 +2461,7 @@ class App(QWidget):
         self._link_prompt_active=True
         try:
             copy=self.ui_text()
-            dialog=QMessageBox(self)
+            dialog=GlassMessageBox(self)
             dialog.setIcon(QMessageBox.Icon.Question)
             dialog.setWindowTitle(copy['link_choice_title'])
             dialog.setText(copy['link_choice_detail'])

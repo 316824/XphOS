@@ -8,7 +8,7 @@ import tempfile
 import weakref
 
 from PySide6.QtCore import QObject,QThread,QTimer,QRect,QPoint,Qt,Signal,Slot,QCoreApplication
-from glass_ui import GlassDialog
+from glass_ui import GlassDialog, GlassMessageBox
 from PySide6.QtWidgets import QDialog,QLabel,QPushButton,QVBoxLayout,QCheckBox,QMessageBox
 
 from background_ui import install_background_host
@@ -59,7 +59,7 @@ def _show_queue_rejection(parent,reason,*,preserve_status=False):
     if status is not None and not preserve_status:status.setText(message)
     notice=getattr(parent,'_subscription_queue_notice',None)
     if notice is None or not isValid(notice):
-        notice=QMessageBox(parent)
+        notice=GlassMessageBox(parent)
         notice.setWindowTitle(_copy(language,'title'))
         notice.setIcon(QMessageBox.Icon.Information)
         notice.setStandardButtons(QMessageBox.StandardButton.Ok)

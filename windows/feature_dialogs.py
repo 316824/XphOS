@@ -109,12 +109,10 @@ class CloseChoice(GlassDialog):
         self.choice=choice; self.accept()
 
     def showEvent(self,event):
+        parent=self.parentWidget()
+        if parent is not None:
+            self.move(parent.frameGeometry().center()-self.rect().center())
         super().showEvent(event)
-        def center():
-            parent=self.parentWidget()
-            if parent is not None:
-                self.move(parent.frameGeometry().center()-self.rect().center())
-        QTimer.singleShot(0,center)
 
 
 class ResumeChoice(GlassDialog):

@@ -1,6 +1,7 @@
 """A shared confirmation for recommended posts and saved artist profiles."""
 from PySide6.QtWidgets import (QDialog,QVBoxLayout,QHBoxLayout,QLabel,QLineEdit,
     QPushButton,QFileDialog,QCheckBox,QComboBox,QDialogButtonBox)
+from glass_ui import GlassDialog
 from feature_text import LANGUAGES
 from ui_i18n import language_for, localize_dialog, t
 
@@ -37,7 +38,7 @@ def _checkbox(parent,dialog,text,template):
 
 def ask_download_plan(parent, profile, *, post=None, updates_after=None):
     language=language_for(parent)
-    dialog=QDialog(parent)
+    dialog=GlassDialog(parent)
     dialog.lang=language
     dialog.setWindowTitle(_copy(language,'confirm'))
     dialog.setMinimumWidth(520)
