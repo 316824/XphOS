@@ -29,7 +29,7 @@ from PySide6.QtGui import QDesktopServices, QFont, QFontDatabase, QTextBlockForm
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QTextBrowser, QVBoxLayout, QProgressBar
 
 
-CURRENT_VERSION = 'v1.6.0'
+CURRENT_VERSION = 'v1.6.1'
 LATEST_RELEASE_API = repository.LATEST_API
 RELEASE_ROOT = repository.RELEASE_ROOT
 IGNORED_VERSION_KEY = 'update_checker.ignored_version'

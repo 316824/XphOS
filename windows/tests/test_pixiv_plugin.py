@@ -103,6 +103,81 @@ class PixivPluginTests(unittest.TestCase):
         detail['userId'] = '123'; pages.pop()
         with self.assertRaisesRegex(ValueError, '数量'): self.plugin._entry(client, '100', '123', PROFILE, assets=True)
 
+    def test_scan_finishes_current_cover_and_returns_cached_prefix(self):
+        covers = []
+        results = []
+        errors = []
+        cache = self.root / 'covers'
+        worker = p.PixivScanWorker(self.plugin, PROFILE, cache)
+
+        def ajax(url):
+            if '/profile/all' in url:
+                return {'illusts': dict.fromkeys(('100', '101', '102')), 'manga': {}}
+            aid = url.split('/illust/')[1].split('?')[0]
+            self.assertNotEqual(aid, '100', 'Finishing should prevent scanning the next artwork')
+            return dict(id=aid, userId='123', title=aid, createDate='2026-11-24T05:00:00+08:00',
+                        pageCount=1, urls={'original': OLD.replace('100_', f'{aid}_'),
+                                          'small': f'https://i.pximg.net/thumb/{aid}.png'})
+
+        def cover(url, *, headers, **kwargs):
+            aid = Path(url).stem
+            self.assertEqual(headers, {'Referer': f'https://www.pixiv.net/artworks/{aid}'})
+            self.assertFalse(kwargs['allow_redirects'])
+            covers.append(aid)
+            if aid == '101':
+                worker.finish_requested = True
+            return Response(data=f'thumbnail-{aid}'.encode())
+
+        @contextmanager
+        def client():
+            yield SimpleNamespace(_ajax=ajax, verify_login=lambda: '123', _throttle_request=lambda: None,
+                                  session=SimpleNamespace(get=cover))
+
+        counts = []
+
+        def record_progress(_, count):
+            counts.append((count, len(list(cache.glob('pixiv-cover-*.img')))))
+
+        worker.counts.connect(record_progress)
+        worker.result.connect(results.append)
+        worker.failed.connect(errors.append)
+        with patch.object(self.plugin, 'client', client), patch.object(
+                self.plugin, 'fetch_artist_metadata', return_value={'name': 'Artist'}):
+            worker.run()
+        self.assertEqual(errors, [])
+        self.assertEqual(counts, [(0, 0), (1, 1), (2, 2)])
+        self.assertEqual(covers, ['102', '101'])
+        self.assertEqual(len(results), 1)
+        self.assertEqual([entry['title'] for entry in results[0]], covers)
+        for entry in results[0]:
+            self.assertEqual(Path(entry['image']).read_bytes(), f"thumbnail-{entry['title']}".encode())
+            self.assertEqual(entry['thumbnail'], entry['image'])
+            self.assertEqual(len(entry['assets']), 1)
+
+    def test_scan_keeps_a_downloadable_entry_when_the_cover_request_fails(self):
+        cache = self.root / 'covers'
+        cache.mkdir()
+        detail = dict(id='100', userId='123', title='Album', createDate='2026-11-24T05:00:00+08:00',
+                      pageCount=1, urls={'original': OLD, 'small': 'https://i.pximg.net/thumb/100.png'})
+
+        def ajax(url):
+            return {'illusts': {'100': None}} if '/profile/all' in url else detail
+
+        def timeout(*args, **kwargs):
+            raise requests.ReadTimeout('cover timeout')
+
+        @contextmanager
+        def client():
+            yield SimpleNamespace(_ajax=ajax, verify_login=lambda: '123', _throttle_request=lambda: None,
+                                  session=SimpleNamespace(get=timeout))
+
+        with patch.object(self.plugin, 'client', client):
+            [entry] = self.plugin.scan_posts(PROFILE, cover_cache=cache)
+        self.assertFalse(entry['image'])
+        self.assertFalse(entry['thumbnail'])
+        self.assertEqual(entry['assets'][0]['url'], OLD)
+        self.assertFalse(list(cache.iterdir()))
+
     def test_subscription_baseline_only_reads_one_newest_detail_then_incremental(self):
         details = {
             '101': dict(id='101', userId='123', title='New', createDate='2026-11-21T00:00:00Z', pageCount=1, urls={}),

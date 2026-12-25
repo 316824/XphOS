@@ -308,7 +308,8 @@ class PixivDownloader:
         return post
 
     def scan_posts(self, profile, progress=lambda *_: None, interrupted=lambda: False,
-                   finish_requested=lambda: False, selected_urls=None, after_ts=None):
+                   finish_requested=lambda: False, selected_urls=None, after_ts=None, *,
+                   cover_cache=None):
         profile = normalize_pixiv_profile(profile)
         uid = profile.rsplit('/', 1)[-1]
         selected = {str(url).rstrip('/') for url in (selected_urls or ())}
@@ -327,9 +328,28 @@ class PixivDownloader:
                     continue
                 post = self._entry(client, aid, uid, profile, assets=True)
                 if after_ts is None or post['timestamp'] > float(after_ts):
+                    # Finish the current card before counting it. A request to
+                    # end the scan then returns cards with their cached covers.
+                    if cover_cache is not None:
+                        self._cache_scan_cover(client, post, cover_cache, interrupted)
+                    _cancelled(interrupted)
                     result.append(post)
                 progress(1, len(result))
         return result
+
+    def _cache_scan_cover(self, client, post, directory, interrupted):
+        post['thumbnail'] = ''
+        if not post['image_url']:
+            return
+        try:
+            image = self._read_image_bytes(client, post['image_url'], post['url'], interrupted)
+            path = directory / ('pixiv-cover-' + pixiv_artwork_id(post['url']) + '.img')
+            path.write_bytes(image)
+        except InterruptedError:
+            raise
+        except (OSError, ValueError):
+            return
+        post['image'] = post['thumbnail'] = str(path)
 
     def resolve_post_files(self, post, interrupted=lambda: False):
         aid = pixiv_artwork_id(post['url'])
@@ -361,21 +381,27 @@ class PixivDownloader:
             raise ValueError('Invalid Pixiv image URL.')
         _cancelled(interrupted)
         with self.client() as client:
-            client._throttle_request()
-            with client.session.get(url, headers={'Referer': referer}, timeout=(8, 15), stream=True,
-                                    allow_redirects=False) as response:
-                response.raise_for_status()
-                if 300 <= response.status_code < 400:
-                    raise ValueError('Unexpected Pixiv image redirect.')
-                if not str(response.headers.get('Content-Type', '')).lower().startswith('image/'):
-                    raise ValueError('Pixiv 缩略图响应不是图片。')
-                payload = bytearray()
-                for chunk in response.iter_content(64 * 1024):
-                    _cancelled(interrupted)
-                    payload.extend(chunk)
-                    if len(payload) > 16 * 1024 * 1024:
-                        raise ValueError('Pixiv 缩略图过大。')
-                return bytes(payload)
+            return self._read_image_bytes(client, url, referer, interrupted)
+
+    @staticmethod
+    def _read_image_bytes(client, url, referer, interrupted):
+        _cancelled(interrupted)
+        client._throttle_request()
+        _cancelled(interrupted)
+        with client.session.get(url, headers={'Referer': referer}, timeout=(8, 15), stream=True,
+                                allow_redirects=False) as response:
+            response.raise_for_status()
+            if 300 <= response.status_code < 400:
+                raise ValueError('Unexpected Pixiv image redirect.')
+            if not str(response.headers.get('Content-Type', '')).lower().startswith('image/'):
+                raise ValueError('Pixiv 缩略图响应不是图片。')
+            payload = bytearray()
+            for chunk in response.iter_content(64 * 1024):
+                _cancelled(interrupted)
+                payload.extend(chunk)
+                if len(payload) > 16 * 1024 * 1024:
+                    raise ValueError('Pixiv 缩略图过大。')
+            return bytes(payload)
 
 
 def assign_pixiv_plans(entries, config):
@@ -537,25 +563,14 @@ class PixivScanWorker(QThread):
         try:
             self.artist_metadata = self.plugin.fetch_artist_metadata(self.profile, interrupted=self._wait)
             self.artist_name = self.artist_metadata['name']
-            posts = self.plugin.scan_posts(self.profile, progress=self.counts.emit, interrupted=self._wait,
-                                          finish_requested=lambda: self.finish_requested,
-                                          selected_urls=self.selected_urls, after_ts=self.after_ts)
             self.cache_dir.mkdir(parents=True, exist_ok=True)
-            for index, post in enumerate(posts):
-                if self.isInterruptionRequested():
-                    raise InterruptedError('已停止')
+            posts = self.plugin.scan_posts(self.profile, progress=self.counts.emit, interrupted=self._wait,
+                                           finish_requested=lambda: self.finish_requested,
+                                           selected_urls=self.selected_urls, after_ts=self.after_ts,
+                                           cover_cache=self.cache_dir)
+            _cancelled(self.isInterruptionRequested)
+            for post in posts:
                 post.update(artist_name=self.artist_name, artist_avatar=self.artist_metadata.get('avatar_url', ''))
-                if self.finish_requested:
-                    continue
-                try:
-                    image = self.plugin.fetch_image_bytes(post['image_url'], post['url'], interrupted=self._wait)
-                    path = self.cache_dir / ('pixiv-cover-' + pixiv_artwork_id(post['url']) + '.img')
-                    path.write_bytes(image)
-                    post['image'] = post['thumbnail'] = str(path)
-                except InterruptedError:
-                    raise
-                except Exception:
-                    post['image'] = post['thumbnail'] = ''
             self.result.emit(posts)
         except Exception as error:
             self.failed.emit(str(error))
